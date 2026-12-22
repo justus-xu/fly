@@ -110,7 +110,7 @@ python3 scripts/acceptance/clean_room.py --binary ./fly --install
 
 这个脚本只使用 Python 标准库。它在自己创建的临时目录安装程序，给真实 fly 子进程一个空 HOME、独立 FLY_HOME 和标准系统 PATH，去掉环境代理；节点、订阅、规则源和目标网站都由本地受控服务提供。它实际经过 mixed 端口验证 HTTP / SOCKS5，而不只调用内存函数。
 
-覆盖：首次空状态、重复启动、有效订阅、带认证头的规则源、坏网页 / 坏内核规则回滚、CLI 更换失败、备用代理下载、新旧来源区分、拒绝 / 直连规则、无效编辑保护、订阅下载离线后的重启、导入文件离线重启、凭据文件权限、进程拥有的监听端口和停止。可选的 lsof 清单只检查脚本自己启动的 PID；脚本退出时停止自己的实例并清理自己的目录。
+覆盖：首次空状态、重复启动、有效订阅、带认证头的规则源、坏网页 / 坏内核规则回滚、CLI 更换失败、备用代理下载、新旧来源区分、拒绝 / 直连规则、无效编辑保护、订阅下载离线后的重启、导入文件离线重启、凭据文件权限、进程拥有的监听端口和停止。另外还有：谁在用 fly（经代理的在途请求归到发起它的进程、`fly connections` 与 `fly status` 的提示、全部断开真的掐断在途请求、守护进程和离线两种环境检查、离线时端口空闲与被占用）；多份订阅（添加即成为唯一当前订阅、两个方向切换、被拒绝的添加不保存、`fly update --all` 跳过本地导入、删除不干扰正在运行的那份）；采用订阅自带的 `dns` 和分组后 TCP 监听仍只有两个、没有 5353 的 UDP 监听；`fly upgrade --check` 指向非源码目录时拒绝且程序文件不变。程序归属只在 macOS 上断言，其它系统只验证接口的形状。可选的 lsof 清单只检查脚本自己启动的 PID；脚本退出时停止自己的实例并清理自己的目录。
 
 它不读取个人 `~/.fly/`，不启动 Clash、不需要外部互联网目标，也不会修改浏览器代理。编译和安装依赖仍由开发环境 / CI 提供；这不是“未联网下载依赖”的证明。CI 在已完成构建后也执行这一验收。
 
@@ -126,6 +126,8 @@ python3 scripts/acceptance/clean_room.py --binary ./fly --install
 - 手动延迟使用单次 HEAD、严格 HTTP 204、5 秒 / 节点、8 并发、90 秒 / 批次。网站使用固定公开地址的 GET 响应头、8 秒 / 站点，401/403/429 与连接错误分开。
 - 自动健康每 300 秒执行，要求 Google 204，5 秒超时，使用内核的重复请求计时；不自动改变手动选择。
 - 浏览器分流测试经过真实本机端口；当前节点网站测试直接固定实际适配器。自动选择只在该测试开始时解析一次，不通过偷偷切换 selector 来测试。
+- 谁在用 fly：`internal/core/connections.go` 每 100 毫秒看一次内核自己的连接表（`statistic.DefaultManager`，只读）。新连接按源地址用内核的 `process.FindProcessName` 查一次程序路径（macOS 读 sysctl 套接字表和 `proc_pidpath`），每次采样最多 32 条，查不到最多再试两次。连接在两次采样之间结束时，从保留的 tracker 读最终计数补记流量；十分钟内没有流量的程序移出摘要。fly 不开 `find-process-mode`，不按进程拦截；`DELETE /api/connections` 是唯一会断开连接的入口。
+- 环境检查：`internal/doctor` 只读。`system-proxy` 读 `scutil --proxy`，非 macOS 明确说不检查；`env-proxy` 检查守护进程启动时的环境（`app.New()` 保存的 `os.Environ()`），地址里的凭据不输出；`fake-ip` 用系统解析器查最多三个节点域名是否落进 198.18.0.0/15；`ports` 只在 fly 没运行时检查。`fly start` 等订阅加载完（最多 10 秒）后打印告警。
 - `core.Runtime` 保护 fly 的内核替换 / 读取；上游并发补丁仍要保留，不能用这个外层锁掩盖内核连接线程自己的读写竞争。
 - 进程记录含 PID、固定 UTC / C locale 的启动时间和完整命令，启动还持有目录内的锁，避免重复实例或对复用 PID 的其他进程发停止信号。兼容旧 PID 时核对旧后台命令。
 
@@ -144,6 +146,8 @@ python3 scripts/acceptance/clean_room.py --binary ./fly --install
 | GET /api/rule-providers/{name} | 搜索缓存内容，q / offset / limit，limit 最大 200 |
 | GET/POST/DELETE /api/checks | 查询、启动 latency/sites/browser、取消；GET 还返回独立延迟记录 |
 | POST /api/test | 旧接口兼容，最多等 20 秒，仅返回完成的观察；新 UI 使用 checks |
+| GET/DELETE /api/connections | 活动连接与十分钟内的程序摘要 / 全部断开；`/api/info` 的 `other_clients` 是其中的非浏览器程序 |
+| GET /api/doctor | 环境检查：系统代理、启动环境、节点解析 |
 
 请求与响应的字段见 [API.md](API.md)。所有管理 API 仍只在回环地址、合法 Host / Origin 下使用；响应不缓存。错误脱敏覆盖 HTTP 地址和节点分享 URI，不公开令牌或认证头。
 

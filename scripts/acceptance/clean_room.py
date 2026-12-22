@@ -4,6 +4,7 @@ No real subscription, system proxy, browser profile or external website is used.
 """
 import argparse
 import contextlib
+import hashlib
 import http.client
 import http.server
 import json
@@ -13,6 +14,7 @@ import select
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -47,7 +49,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header('Connection', 'close')
         self.end_headers()
         if self.command != 'HEAD':
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the proxy dropped the client, as closing all connections asks
         self.close_connection = True
 
 
@@ -114,6 +119,11 @@ def main():
             output = subprocess.check_output(['lsof', '-nP', '-a', '-p', str(record['pid']), '-iTCP', '-sTCP:LISTEN', '-Fn'], text=True)
             listeners = {line[1:] for line in output.splitlines() if line.startswith('n')}
             require(listeners == {'127.0.0.1:' + str(admin_port), '127.0.0.1:' + str(proxy_port)}, 'unexpected listener: ' + str(listeners))
+            # A subscription may carry a DNS block; its listener must never open.
+            record = json.loads((data / 'fly.pid').read_text())
+            output = subprocess.check_output(['lsof', '-nP', '-a', '-p', str(record['pid']), '-iUDP', '-Fn'], text=True)
+            names = {line[1:] for line in output.splitlines() if line.startswith('n')}
+            require(not any(name.endswith(':5353') for name in names), 'the subscription DNS listener was opened: ' + str(names))
 
         def wait_ready(expected=True):
             deadline = time.monotonic() + 35
@@ -130,6 +140,8 @@ def main():
 
         class Target(Handler):
             def do_GET(self):
+                if self.path == '/slow':
+                    time.sleep(0.8)  # long enough to be seen in flight
                 self.reply('controlled-target')
 
         counters = {'A': 0, 'B': 0}
@@ -239,9 +251,9 @@ rules:
                 require(code == 200 and page['items'] == ['DOMAIN,a.example.org'], 'authenticated rule resource is not readable')
                 print('PASS: source A, ignored extra listeners/TUN, authenticated rule download and provider search')
 
-                def http_proxy():
+                def http_proxy(path='/probe'):
                     connection = http.client.HTTPConnection('127.0.0.1', proxy_port, timeout=5)
-                    connection.request('GET', target_url, headers={'Connection': 'close'})
+                    connection.request('GET', target_url.rsplit('/', 1)[0] + path, headers={'Connection': 'close'})
                     response = connection.getresponse()
                     body = response.read()
                     status = response.status
@@ -283,6 +295,50 @@ rules:
                 require(counters['A'] >= 2, 'requests silently bypassed the selected subscription node')
                 print('PASS: HTTP and SOCKS5 forwarding through the real configured upstream')
 
+                # Who is using fly: a request in flight is listed with the program
+                # that made it, here this script. Nothing is stopped unless asked.
+                def slow_request(outcome):
+                    try:
+                        outcome.append(http_proxy('/slow'))
+                    except (OSError, http.client.HTTPException) as error:
+                        outcome.append(error)
+                outcome = []
+                thread = threading.Thread(target=slow_request, args=(outcome,))
+                thread.start()
+                deadline, seen, view = time.monotonic() + 3, None, {}
+                while time.monotonic() < deadline and not seen:
+                    code, view = api('connections')
+                    require(code == 200 and isinstance(view['connections'], list) and isinstance(view['clients'], list), 'connections are not reported as lists')
+                    seen = next((item for item in view['connections'] if allowed_destination in item['destination'] + item['host']), None)
+                    time.sleep(0.05)
+                require(seen and view['active'] >= 1 and view['clients'], 'a request in flight is not reported: ' + str(view))
+                if sys.platform == 'darwin':
+                    require(seen['process'].lower().startswith('python'), 'the request is not attributed to the program that made it: ' + seen['process'])
+                thread.join(5)
+                require(outcome and outcome[0] == (200, b'controlled-target'), 'the slow request did not complete: ' + str(outcome))
+                if sys.platform == 'darwin':
+                    require(any(name.lower().startswith('python') for name in api('info')[1]['other_clients']), 'other_clients does not name the program')
+                    require('python' in cli('connections').lower() and '正在使用 fly' in cli('status'), 'CLI does not report who is using fly')
+                else:
+                    print('NOTE: program attribution not asserted on ' + sys.platform)
+                outcome = []
+                thread = threading.Thread(target=slow_request, args=(outcome,))
+                thread.start()
+                time.sleep(0.4)
+                code, closed = api('connections', 'DELETE')
+                require(code == 200 and closed['ok'] and closed['closed'] >= 1, 'closing all connections left the request in flight open')
+                thread.join(5)
+                require(outcome and outcome[0] != (200, b'controlled-target'), 'the closed request still completed')
+                code, view = api('connections')
+                require(view['active'] == 0 and view['clients'] == [], 'closed connections are still reported: ' + str(view))
+                code, _ = api('connections', 'DELETE')
+                require(code == 200, 'closing with nothing open is not allowed')
+                code, findings = api('doctor')
+                require(code == 200 and [f['check'] for f in findings['findings']] == ['system-proxy', 'env-proxy', 'fake-ip'], 'doctor findings: ' + str(findings))
+                require(all(f['level'] in ('ok', 'info', 'warning') and f['title'] for f in findings['findings']), 'incomplete doctor finding')
+                require(next(f for f in findings['findings'] if f['check'] == 'env-proxy')['level'] == 'ok', 'an environment without proxy variables was reported otherwise')
+                print('PASS: who uses fly is attributed and reported, closing on request, environment checks')
+
                 old_url = api('subscription')[1]['url']
                 for path in ('/invalid', '/broken-rules'):
                     code, error = api('subscription', 'POST', {'url': source_url + path + '?token=never-print-this'})
@@ -308,6 +364,67 @@ rules:
                 before = counters['B']
                 require(code == 200 and http_proxy()[0] == 200 and counters['B'] == before, 'direct override did not bypass upstream')
                 print('PASS: fallback download, new source identity, editable reject/direct rules and invalid-edit rollback')
+
+                # Several saved subscriptions: add, list, switch, a refused add,
+                # update all, remove; the running one is only ever one of them.
+                spare = 'proxies:\n- {name: spare-node, type: http, server: 127.0.0.1, port: ' + str(relay_a.server_port) + '}\nrules:\n- MATCH,DIRECT\n'
+                code, _ = api('profiles', 'POST', {'name': 'spare', 'content': spare, 'refresh_hours': 0})
+                require(code == 200, 'adding a second subscription failed')
+                listed = api('profiles')[1]['profiles']
+                require(len(listed) == 2 and [p['name'] for p in listed if p['current']] == ['spare'], 'the added subscription is not the only current one: ' + str(listed))
+                first = next(p for p in listed if not p['current'])
+                info = wait_ready()
+                require(info['profile']['name'] == 'spare' and 'spare-node' in api('proxies')[1]['proxies'] and 'node-B' not in api('proxies')[1]['proxies'], 'switching kept the previous nodes')
+                require(http_proxy()[0] == 200, 'the added subscription does not forward')
+                code, _ = api('profiles', 'POST', {'name': 'refused', 'url': source_url + '/invalid'})
+                require(code >= 400 and len(api('profiles')[1]['profiles']) == 2, 'a refused subscription was saved')
+                require('spare' in cli('sub', 'list') and 'node-B' not in api('proxies')[1]['proxies'], 'listing lost a subscription')
+                cli('sub', 'use', first['id'])
+                wait_ready()
+                require('node-B' in api('proxies')[1]['proxies'] and 'spare-node' not in api('proxies')[1]['proxies'], 'switching back did not restore the nodes')
+                cli('update', '--all')
+                wait_ready()
+                cli('sub', 'rm', 'spare')
+                listed = api('profiles')[1]['profiles']
+                require(len(listed) == 1 and listed[0]['current'] and http_proxy()[0] == 200, 'removing an unused subscription disturbed the running one')
+                print('PASS: several saved subscriptions, switching both ways, refused add, update all, remove')
+
+                # A subscription's own DNS and proxy group are adopted, and the
+                # DNS listener it asks for is not opened.
+                adopting = f'''mixed-port: 9000
+dns:
+  enable: true
+  listen: 0.0.0.0:5353
+  nameserver:
+  - 1.1.1.1
+proxy-groups:
+- {{name: pick, type: select, proxies: [dns-node, DIRECT]}}
+proxies:
+- {{name: dns-node, type: http, server: 127.0.0.1, port: {relay_a.server_port}}}
+rules:
+- MATCH,pick
+'''
+                code, _ = api('profiles', 'POST', {'name': 'adopted', 'content': adopting, 'refresh_hours': 0})
+                require(code == 200, 'a subscription with its own DNS and group was refused')
+                info = wait_ready()
+                require(info['adopted']['dns'] is True and info['adopted']['groups'] == 1 and 'mixed-port' in info['adopted']['ignored'], 'adopted settings are not reported: ' + str(info.get('adopted')))
+                require('pick' in api('proxies')[1]['proxies'], 'the subscription group is missing')
+                # The saved user rule sends the local target direct; set it aside
+                # to see the subscription's own group carry the request.
+                rules = api('routing')[1]['user_rules']
+                require(api('routing', 'PUT', {'user_rules': []})[0] == 200, 'the user rules cannot be set aside')
+                try:
+                    before = counters['A']
+                    require(http_proxy()[0] == 200 and counters['A'] > before, 'a request through the subscription group did not use its node')
+                finally:
+                    require(api('routing', 'PUT', {'user_rules': rules})[0] == 200, 'the user rules cannot be restored')
+                verify_listeners()
+                cli('sub', 'use', first['id'])
+                wait_ready()
+                cli('sub', 'rm', 'adopted')
+                require('node-B' in api('proxies')[1]['proxies'] and 'pick' not in api('proxies')[1]['proxies'], 'leaving the adopted subscription kept its group')
+                print('PASS: subscription DNS and group adopted, still only the two loopback listeners')
+                verify_listeners()
 
                 offline = True
                 cli('stop')
@@ -338,6 +455,18 @@ rules:
                 started = False
                 require(not (data / 'fly.pid').exists(), 'stop left an active PID record')
                 print('PASS: CLI start/stop/restart and cleanup of the owned instance')
+                # Checking for an upgrade never changes anything, and a directory
+                # that is not the source is refused.
+                digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+                output = cli('upgrade', '--check', '--dir', str(workspace), success=False)
+                require(hashlib.sha256(binary.read_bytes()).hexdigest() == digest, 'fly upgrade --check changed the program')
+                # Offline, the environment checks also look at the ports fly would take.
+                require('配置的端口都空闲' in cli('doctor'), 'the offline environment check did not find the ports free')
+                with socket.socket() as blocker:
+                    blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    blocker.bind(('127.0.0.1', proxy_port))
+                    blocker.listen(1)
+                    require('端口已被占用' in cli('doctor'), 'the offline environment check missed a taken port')
         finally:
             if started:
                 cli('stop')

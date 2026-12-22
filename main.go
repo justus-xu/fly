@@ -314,13 +314,14 @@ func cmdUpdate() {
 	switch {
 	case *all:
 		// Inactive profiles update synchronously, so the running one goes last.
+		// A local import has nothing to update; it is left out, not failed.
 		for i := range rows {
-			if !rows[i].Current {
+			if !rows[i].Current && !rows[i].Imported {
 				targets = append(targets, &rows[i])
 			}
 		}
 		for i := range rows {
-			if rows[i].Current {
+			if rows[i].Current && !rows[i].Imported {
 				targets = append(targets, &rows[i])
 			}
 		}
@@ -338,6 +339,10 @@ func cmdUpdate() {
 		}
 	}
 	if len(targets) == 0 {
+		if *all && len(rows) > 0 {
+			fmt.Println("没有可更新的在线订阅；本地导入的订阅请用 fly sub import 重新导入")
+			return
+		}
 		fatal(fmt.Errorf("尚无订阅；用 fly sub add <url> 添加"))
 	}
 	failed := false
@@ -346,6 +351,9 @@ func cmdUpdate() {
 			fmt.Fprintln(os.Stderr, "错误:", err)
 			failed = true
 		}
+	}
+	if skipped := len(rows) - len(targets); *all && skipped > 0 {
+		fmt.Printf("已跳过 %d 份本地导入的订阅，它们没有可更新的来源\n", skipped)
 	}
 	if failed {
 		os.Exit(1)
