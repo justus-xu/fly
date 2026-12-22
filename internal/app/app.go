@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +14,7 @@ import (
 
 	"fly/internal/config"
 	"fly/internal/core"
+	"fly/internal/doctor"
 	"fly/internal/sub"
 )
 
@@ -39,6 +41,7 @@ type App struct {
 	lastAttempt       map[string]time.Time // 非当前订阅最近一次后台刷新的时间
 	proxies           []map[string]any     // 当前配置保留的节点
 	routing           core.Routing         // 当前配置采用的规则、分组与解析设置
+	env               []string             // 进程启动时的环境，供环境检查使用
 }
 
 func (a *App) SetStarting(b bool) {
@@ -69,7 +72,38 @@ func New() (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("读取配置失败: %w", err)
 	}
-	return &App{Dir: dir, Cfg: cfg}, nil
+	return &App{Dir: dir, Cfg: cfg, env: os.Environ()}, nil
+}
+
+// DoctorSystem describes the surroundings of this process for the environment
+// checks: the environment it started in, the nodes' hostnames and, when fly is
+// not the one holding them, the ports that should be free.
+func (a *App) DoctorSystem(ports ...int) doctor.System {
+	a.mu.Lock()
+	env, hosts := a.env, nodeHosts(a.proxies)
+	a.mu.Unlock()
+	system := doctor.LocalSystem(env)
+	system.ProxyPort = a.ConfigSnapshot().MixedPort
+	system.NodeHosts, system.Ports = hosts, ports
+	return system
+}
+
+// nodeHosts lists the hostnames the nodes are reached by, IPs left out.
+func nodeHosts(proxies []map[string]any) []string {
+	var hosts []string
+	seen := map[string]bool{}
+	for _, p := range proxies {
+		server, _ := p["server"].(string)
+		if server == "" || seen[server] {
+			continue
+		}
+		if _, err := netip.ParseAddr(server); err == nil {
+			continue
+		}
+		seen[server] = true
+		hosts = append(hosts, server)
+	}
+	return hosts
 }
 
 func (a *App) ConfigSnapshot() config.Config {

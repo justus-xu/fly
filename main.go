@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -22,6 +24,7 @@ import (
 	"fly/internal/config"
 	"fly/internal/core"
 	"fly/internal/daemon"
+	"fly/internal/doctor"
 	"fly/internal/server"
 	"fly/internal/sub"
 	"fly/internal/upgrade"
@@ -59,6 +62,10 @@ func main() {
 		cmdUpdate()
 	case "sub":
 		cmdSub()
+	case "connections":
+		cmdConnections()
+	case "doctor":
+		cmdDoctor()
 	case "init":
 		cmdInit()
 	case "upgrade":
@@ -89,6 +96,8 @@ func usage() {
   fly ui         打开控制台页面
   fly update     立即刷新订阅并热重载（--all 刷新全部订阅）
   fly sub        管理多份订阅：list | add <url> | import <file> | use <名称> | update [名称] | rm <名称>
+  fly connections  哪些程序正在使用 fly（只查看，不拦截）
+  fly doctor       检查系统代理、启动环境、DNS 劫持和端口，只报告不修改
   fly upgrade    把 fly 升级到仓库最新版（--check 只检查；需要源码目录和 Go）
   fly init       查看/修改配置（--url <订阅地址> --port <代理端口> --admin <本机管理地址>）
 `)
@@ -172,6 +181,36 @@ func cmdStart() {
 		fatal(err)
 	}
 	fmt.Printf("fly 已在后台启动\n控制台: http://%s   日志: %s\n", a.Cfg.AdminAddr, filepath.Join(a.Dir, "fly.log"))
+	printDoctorWarnings(a)
+}
+
+// printDoctorWarnings repeats what the daemon's environment checks warn about. It
+// waits a little for the subscription, because the node check needs the nodes,
+// then reports whatever is known: a slow source is not waited for.
+func printDoctorWarnings(a *app.App) {
+	base := "http://" + a.Cfg.AdminAddr
+	client := &http.Client{Transport: localClient.Transport, Timeout: 20 * time.Second}
+	for i := 0; i < 20; i++ {
+		var info struct {
+			Starting bool `json:"starting"`
+		}
+		if getJSON(base+"/api/info", &info) == nil && !info.Starting {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	resp, err := client.Get(base + "/api/doctor")
+	if err != nil {
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	var view struct {
+		Findings []doctor.Finding `json:"findings"`
+	}
+	if resp.StatusCode == 200 && json.Unmarshal(body, &view) == nil {
+		printFindings(os.Stdout, view.Findings, true)
+	}
 }
 
 // serve 是前台/守护共用的服务主体。控制台先就绪（starting 状态），订阅加载完再放代理。
@@ -195,6 +234,8 @@ func serve(daemonized bool) {
 		fmt.Fprintln(os.Stderr, "订阅未就绪，可在管理网页修改地址:", err)
 	}
 	go a.AutoRefresh(context.Background(), func(err error) { fmt.Println(err) })
+	// See who uses the proxy; nothing is ever stopped because of it.
+	go core.WatchConnections(context.Background())
 	if !daemonized {
 		info, nodes, skipped, lastErr := a.Snapshot()
 		fmt.Printf("订阅解析: %d 个节点（跳过 %d）\n", nodes, skipped)
@@ -364,17 +405,18 @@ func cmdStatus() {
 	}
 	fmt.Printf("状态: 运行中（pid %d）\n", pid)
 	var info struct {
-		ProxyPort int    `json:"proxy_port"`
-		Nodes     int    `json:"nodes"`
-		Current   string `json:"current"`
-		AutoNow   string `json:"auto_now"`
-		LastErr   string `json:"last_err"`
-		UpdateErr string `json:"update_err"`
-		Updating  bool   `json:"updating"`
-		Starting  bool   `json:"starting"`
-		AdminAddr string `json:"admin_addr"`
-		Ready     bool   `json:"ready"`
-		Profile   *struct {
+		ProxyPort    int      `json:"proxy_port"`
+		Nodes        int      `json:"nodes"`
+		Current      string   `json:"current"`
+		AutoNow      string   `json:"auto_now"`
+		LastErr      string   `json:"last_err"`
+		UpdateErr    string   `json:"update_err"`
+		Updating     bool     `json:"updating"`
+		Starting     bool     `json:"starting"`
+		AdminAddr    string   `json:"admin_addr"`
+		Ready        bool     `json:"ready"`
+		OtherClients []string `json:"other_clients"`
+		Profile      *struct {
 			Name string `json:"name"`
 			Host string `json:"host"`
 		} `json:"profile"`
@@ -404,6 +446,9 @@ func cmdStatus() {
 		return
 	}
 	fmt.Printf("节点: %d   当前: %s\n", info.Nodes, orNA(info.Current))
+	if len(info.OtherClients) > 0 {
+		fmt.Printf("注意: %s 正在使用 fly（最近 10 分钟内）。fly 只提示、不拦截；若非本意，检查它的启动环境里有没有 HTTPS_PROXY / HTTP_PROXY、系统代理或别的代理设置。\n", strings.Join(info.OtherClients, "、"))
+	}
 	if info.AutoNow != "" {
 		fmt.Printf("自动选择最快: %s\n", info.AutoNow)
 	}
@@ -808,4 +853,169 @@ func subRemove(a *app.App, query string) {
 		withCore(a, func() error { return a.RemoveProfile(context.Background(), query) })
 	}
 	fmt.Printf("已删除订阅 %s\n", query)
+}
+
+// connectionLine and clientLine are the rows the console reports about who uses fly.
+type connectionLine struct {
+	Process string   `json:"process"`
+	Host    string   `json:"host"`
+	Rule    string   `json:"rule"`
+	Chain   []string `json:"chain"`
+}
+
+type clientLine struct {
+	Process     string    `json:"process"`
+	Browser     bool      `json:"browser"`
+	Connections int       `json:"connections"`
+	Peak        int       `json:"peak"`
+	Traffic     int64     `json:"traffic"`
+	LastSeen    time.Time `json:"last_seen"`
+	Hosts       []string  `json:"hosts"`
+}
+
+type connectionsView struct {
+	Connections []connectionLine `json:"connections"`
+	Clients     []clientLine     `json:"clients"`
+	Active      int              `json:"active"`
+	Upload      int64            `json:"upload_total"`
+	Download    int64            `json:"download_total"`
+}
+
+// cmdConnections shows which programs used the proxy in the last ten minutes and
+// what is live right now. It reads; it never stops anything.
+func cmdConnections() {
+	a := mustApp()
+	data, err := request(a, http.MethodGet, "/api/connections", nil, 8*time.Second)
+	if err != nil {
+		fatal(err)
+	}
+	var view connectionsView
+	if err = json.Unmarshal(data, &view); err != nil {
+		fatal(err)
+	}
+	printConnections(os.Stdout, view)
+}
+
+func printConnections(w io.Writer, view connectionsView) {
+	fmt.Fprintf(w, "最近 10 分钟内有 %d 个程序经过 fly，当前 %d 条连接；本次运行累计上行 %s、下行 %s\n", len(view.Clients), view.Active, sizeOf(view.Upload), sizeOf(view.Download))
+	if len(view.Clients) == 0 {
+		fmt.Fprintln(w, "  还没有程序经过 fly")
+	}
+	for _, c := range view.Clients {
+		kind := "其它程序"
+		if c.Browser {
+			kind = "浏览器"
+		}
+		fmt.Fprintf(w, "  %s · %s · %d 个连接（最多 %d） · %s · 最近 %s\n", c.Process, kind, c.Connections, c.Peak, sizeOf(c.Traffic), ago(c.LastSeen))
+		if len(c.Hosts) > 0 {
+			fmt.Fprintf(w, "      访问：%s\n", strings.Join(c.Hosts, "，"))
+		}
+	}
+	if len(view.Connections) > 0 {
+		fmt.Fprintln(w, "\n当前连接（最多显示 20 条）：")
+		for i, c := range view.Connections {
+			if i >= 20 {
+				break
+			}
+			fmt.Fprintf(w, "  %s · %s · %s\n", c.Process, c.Host, strings.Join(c.Chain, " › "))
+		}
+	}
+}
+
+// cmdDoctor reports the environment checks. It asks the daemon when fly runs,
+// because the daemon's own start-up environment is what matters, and checks the
+// configured ports only when nothing holds them.
+func cmdDoctor() {
+	a := mustApp()
+	var findings []doctor.Finding
+	if online(a) {
+		data, err := request(a, http.MethodGet, "/api/doctor", nil, 20*time.Second)
+		if err != nil {
+			fatal(err)
+		}
+		var view struct {
+			Findings []doctor.Finding `json:"findings"`
+		}
+		if err = json.Unmarshal(data, &view); err != nil {
+			fatal(err)
+		}
+		findings = view.Findings
+	} else {
+		// Nothing of fly's is running, so its ports should be free.
+		cfg := a.ConfigSnapshot()
+		var ports []int
+		for _, port := range []int{cfg.MixedPort, adminPort(cfg.AdminAddr)} {
+			if port > 0 {
+				ports = append(ports, port)
+			}
+		}
+		findings = doctor.Run(context.Background(), a.DoctorSystem(ports...))
+	}
+	fmt.Println("环境检查（只报告，不修改）：")
+	printFindings(os.Stdout, findings, false)
+}
+
+func adminPort(address string) int {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(port)
+	return n
+}
+
+// checkNames are how the checks are labelled on the terminal.
+var checkNames = map[string]string{"system-proxy": "系统代理", "ports": "端口", "env-proxy": "启动环境", "fake-ip": "节点 DNS"}
+
+func printFindings(w io.Writer, findings []doctor.Finding, warningsOnly bool) {
+	shown := 0
+	for _, f := range findings {
+		if warningsOnly && f.Level != doctor.Warning {
+			continue
+		}
+		mark := ""
+		if f.Level == doctor.Warning {
+			mark = "  ⚠ 注意"
+		}
+		fmt.Fprintf(w, "  %s：%s%s\n", checkNames[f.Check], f.Title, mark)
+		if f.Detail != "" {
+			fmt.Fprintf(w, "      %s\n", f.Detail)
+		}
+		if f.Advice != "" {
+			fmt.Fprintf(w, "      → %s\n", f.Advice)
+		}
+		shown++
+	}
+	if warningsOnly && shown > 0 {
+		fmt.Fprintln(w, "详情：fly doctor")
+	}
+}
+
+func ago(t time.Time) string {
+	if t.IsZero() {
+		return "未知"
+	}
+	switch d := time.Since(t); {
+	case d < 5*time.Second:
+		return "刚刚"
+	case d < time.Minute:
+		return fmt.Sprintf("%d 秒前", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%d 分钟前", int(d.Minutes()))
+	default:
+		return fmt.Sprintf("%d 小时前", int(d.Hours()))
+	}
+}
+
+func sizeOf(n int64) string {
+	switch value := float64(n); {
+	case n < 1024:
+		return fmt.Sprintf("%d B", n)
+	case n < 1024*1024:
+		return fmt.Sprintf("%.1f KB", value/1024)
+	case n < 1024*1024*1024:
+		return fmt.Sprintf("%.1f MB", value/1024/1024)
+	default:
+		return fmt.Sprintf("%.2f GB", value/1024/1024/1024)
+	}
 }

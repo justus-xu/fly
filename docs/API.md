@@ -115,6 +115,109 @@ fly 保存多份订阅（下文称 profile），同一时间只有一份在使�
 
 本地导入没有可更新的来源，返回 `400`。
 
+## 连接
+
+谁在用 fly。fly 只报告，从不阻止任何程序；断开连接只在用户主动点了时发生。
+
+### `GET /api/connections`
+
+当前经过代理的连接，以及最近十分钟内经过代理的程序。后台每 100 毫秒看一次连接，所以只活几百毫秒的短连接也能记到打开它的程序名下。
+
+```json
+{
+  "active": 2,
+  "upload_total": 1536,
+  "download_total": 0,
+  "connections": [
+    {
+      "id": "5d420a9d-86a9-40df-9c29-0496caf5fcc2",
+      "process": "curl",
+      "browser": false,
+      "network": "tcp",
+      "source": "127.0.0.1:56128",
+      "destination": "example.com:443",
+      "host": "example.com",
+      "rule": "RuleSet (Google)",
+      "chain": ["HKG G", "♻️ 自动选择", "🚀 Proxy", "NCloud"],
+      "upload": 1024,
+      "download": 512,
+      "start": "2026-12-22T10:46:08.908238+08:00"
+    }
+  ],
+  "clients": [
+    {
+      "process": "curl",
+      "browser": false,
+      "connections": 1,
+      "peak": 3,
+      "traffic": 12288,
+      "last_seen": "2026-12-22T10:46:41+08:00",
+      "hosts": ["example.com", "www.google.com"]
+    }
+  ]
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `active` | 当前活动连接数 |
+| `upload_total` / `download_total` | 本次运行以来的累计流量（字节） |
+| `connections` | 活动连接，最新的在前，最多 300 条；`active` 大于数组长度表示有省略 |
+| `process` | 打开这条连接的程序，如 `curl`、`opencode`、`Google Chrome`；查不到时为「未知程序」 |
+| `browser` | 是否浏览器（Chrome、Safari、Firefox、Edge 等，按程序的可执行文件名判断） |
+| `network` | `tcp` / `udp` |
+| `source` | 本机一端的地址（IP 加端口） |
+| `destination` / `host` | 目标地址 / 目标域名；没有域名时 `host` 就是地址 |
+| `rule` | 命中的规则，如 `RuleSet (Google)`、`GeoIP (CN)`、`Match`；没有则为空字符串 |
+| `chain` | 经过的节点和分组，**从出口节点到规则指向的那个分组**，如 `["HKG G", "♻️ 自动选择", "🚀 Proxy"]`；要显示成「🚀 Proxy › ♻️ 自动选择 › HKG G」就倒过来 |
+| `upload` / `download` | 这条连接的流量（字节） |
+| `start` | 建立时间 |
+| `clients` | 最近十分钟内经过 fly 的程序，流量大的在前；十分钟没有流量的程序会从列表消失 |
+| `clients[].connections` / `peak` | 当前连接数 / 十分钟内一次采样看到的最大连接数 |
+| `clients[].traffic` | 十分钟内的流量（字节） |
+| `clients[].last_seen` | 最近一次有流量的时间 |
+| `clients[].hosts` | 最近访问的目标，最多三个，最新的在前 |
+
+没有任何程序经过时，`connections` 和 `clients` 是空数组，不会是 `null`。
+
+### `DELETE /api/connections`
+
+断开全部活动连接（用户点「全部断开」时调用），返回 `200 {"ok":true,"closed":12}`。被断开的程序不受其它影响，它们会按自己的逻辑重连或报错。
+
+## 环境检查
+
+### `GET /api/doctor`
+
+只读地检查 fly 所处的环境，每项说明看到了什么、要紧时说明怎么办。最多约 10 秒。
+
+```json
+{
+  "findings": [
+    { "check": "system-proxy", "level": "info", "title": "系统代理指向其它程序", "detail": "HTTP / HTTPS / SOCKS 代理：127.0.0.1:7897，不是 fly。" },
+    {
+      "check": "env-proxy", "level": "warning", "title": "启动环境里的代理变量指向 fly",
+      "detail": "HTTPS_PROXY=http://127.0.0.1:7888",
+      "advice": "在这个环境里启动的其它程序会继承它，把流量送进 fly。把变量从 shell 配置里去掉，或改成别的代理。"
+    },
+    {
+      "check": "fake-ip", "level": "warning", "title": "节点域名被解析成了 fake-ip",
+      "detail": "系统 DNS 把 hk1.example.com → 198.18.0.29。",
+      "advice": "这是另一个开着 TUN 的代理工具（常见的是 Clash Verge）在接管 DNS。…"
+    }
+  ]
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `check` | 检查项：`system-proxy` 系统代理、`env-proxy` 启动环境、`fake-ip` 节点解析、`ports` 端口 |
+| `level` | `ok` 正常、`info` 值得知道、`warning` 需要处理 |
+| `title` | 一句话结论，可以直接展示 |
+| `detail` | 看到了什么；正常时是空字符串。地址里的用户名和密码不会出现 |
+| `advice` | 建议；没有时这个键缺省 |
+
+顺序固定为系统代理、启动环境、节点解析。`ports` 只在 fly 没运行、用 `fly doctor` 命令检查时出现：守护进程占着自己的端口，网页里不会有这一项。`title`、`detail`、`advice` 都是写给用户看的中文，直接展示即可，界面按 `level` 配色。
+
 ## 兼容接口
 
 早期页面只认识「一份订阅」，这些接口保留并作用于当前订阅：
@@ -134,6 +237,8 @@ fly 保存多份订阅（下文称 profile），同一时间只有一份在使�
 | `PUT /api/select` | 手动选择节点 `{"name":"日本 04"}`。带 `"group":"奈飞"` 时改的是订阅自己的某个分组（`/api/proxies` 里类型为 `Selector` / `URLTest` / `Fallback` 的条目），不影响 fly 的当前选择 |
 | `POST /api/test` | 旧接口：同步测延迟，最多 20 秒，只返回已完成的结果 |
 | `GET/POST/DELETE /api/checks` | 查询、启动、取消一次测速 / 测网站 / 浏览器分流测试 |
+| `GET /api/connections`、`DELETE /api/connections` | 谁在用 fly：活动连接与十分钟内的程序；全部断开。见「连接」 |
+| `GET /api/doctor` | 环境检查：系统代理、启动环境、节点解析。见「环境检查」 |
 | `GET /api/rules` | 生效中的顶层规则和规则集条数 |
 | `GET/PUT /api/routing` | 读取 / 整体保存「我的规则」 |
 | `GET /api/rule-providers/{name}` | 分页搜索某个规则集的内容，`q` / `offset` / `limit` |
@@ -157,9 +262,12 @@ fly 保存多份订阅（下文称 profile），同一时间只有一份在使�
 | `version` / `commit` | 程序版本 / 构建提交 |
 | `node_health` | 各节点最近一次自动健康检查的结果 |
 | `imported` / `download_route` | 当前订阅是否本地导入 / 最近一次内容的来源（直连、备用代理、缓存、本地文件） |
+| `other_clients` | 最近十分钟内经过 fly 的**非浏览器**程序名，流量大的在前，没有则空数组。用于概览页「正在使用 fly 的程序」的提示；fly 只提示，不会阻止它们 |
 
 ## 建议的轮询方式
 
 - 每秒请求一次 `/api/info`，用它驱动「运行中 / 启动中 / 刷新中」和错误提示。
 - 进入订阅页、以及任何一次订阅变更返回后，请求一次 `/api/profiles`。它要读取每份订阅的缓存，不必跟着 `/api/info` 每秒轮询。
 - 提交变更前先看 `/api/info` 的 `starting` 和 `/api/profiles` 的 `updating`，直接给出提示，比收到 `409` 再解释更顺。
+- 连接页打开时每 1–2 秒请求一次 `/api/connections`（后台每 100 毫秒采样一次，请求得更密只是重复拿到同一份），离开页面或标签页隐藏时停止。
+- `/api/doctor` 进入诊断页时请求一次、点「重新检查」时再请求；它要读系统设置、做域名解析，不要轮询。

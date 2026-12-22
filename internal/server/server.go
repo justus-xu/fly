@@ -17,6 +17,7 @@ import (
 	"fly/internal/checks"
 	"fly/internal/config"
 	"fly/internal/core"
+	"fly/internal/doctor"
 	"fly/internal/upgrade"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
@@ -34,10 +35,11 @@ type Server struct {
 	http     *http.Server
 	updating atomic.Bool
 	updateEr atomic.Value // string
+	examine  examiner
 }
 
 func New(a *app.App, version string) *Server {
-	s := &Server{app: a, version: version, checks: checks.New(8, 90*time.Second)}
+	s := &Server{app: a, version: version, checks: checks.New(8, 90*time.Second), examine: doctor.Run}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.handleStatic)
 	mux.HandleFunc("GET /api/info", s.handleInfo)
@@ -50,6 +52,9 @@ func New(a *app.App, version string) *Server {
 	mux.HandleFunc("PATCH /api/profiles/{id}", s.handleUpdateProfile)
 	mux.HandleFunc("DELETE /api/profiles/{id}", s.handleRemoveProfile)
 	mux.HandleFunc("POST /api/profiles/{id}/update", s.handleRefreshProfile)
+	mux.HandleFunc("GET /api/connections", s.handleConnections)
+	mux.HandleFunc("DELETE /api/connections", s.handleCloseConnections)
+	mux.HandleFunc("GET /api/doctor", s.handleDoctor)
 	mux.HandleFunc("GET /panel", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusSeeOther) })
 	mux.HandleFunc("GET /panel/", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusSeeOther) })
 	mux.HandleFunc("GET /api/proxies", s.handleProxies)
@@ -137,6 +142,8 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	if nodes > 0 {
 		resp["node_health"] = s.nodeHealth()
 	}
+	// Programs other than browsers that used fly recently; reported, never stopped.
+	resp["other_clients"] = core.OtherClients()
 	if e, ok := s.updateEr.Load().(string); ok {
 		resp["update_err"] = e
 	}
