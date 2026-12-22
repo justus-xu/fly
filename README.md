@@ -63,7 +63,8 @@ fly ui
 | `fly start` | 后台启动，重复执行不会再开一套 |
 | `fly ui` | 打开管理网页；选节点、测速、更新和修改订阅都在这里 |
 | `fly status` | 看服务器和代理是否就绪 |
-| `fly update` | 立即更新订阅；也可在网页点击 |
+| `fly update` | 立即更新当前订阅，`--all` 更新全部；也可在网页点击 |
+| `fly sub` | 管理多份订阅：`add` 添加、`list` 列出、`use <名称>` 切换、`rm` 删除 |
 | `fly upgrade` | 升级 fly 自己：拉取仓库最新代码、重新构建并安装，运行中会自动重启；`fly upgrade --check` 只检查 |
 | `fly restart` | 改启动参数后重启 |
 | 插件 **Direct**，然后 `fly stop` | 切回浏览器直连并停止服务器 |

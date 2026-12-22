@@ -117,6 +117,7 @@ python3 scripts/acceptance/clean_room.py --binary ./fly --install
 ## 运行时状态与 API
 
 - 订阅先下载 / 展开节点来源 / 适配器校验，再准备规则资源和完整内核配置；启用有效候选、原子写来源缓存，最后保存地址。保存失败恢复旧运行配置和相应缓存。每个来源单独保存，旧来源不会被新来源顶替。
+- 多份订阅保存在 `fly.yaml` 的 `profiles` 里，`current` 指向正在使用的一份；旧版单订阅字段在读取时自动迁移成一条。每份订阅的缓存按来源（在线地址，或本地导入的 `local-import/<id>`）单独保存，互不借用。添加、切换、改地址都是同一套事务：先下载并校验候选内容，启用通过后再写缓存，最后写 `fly.yaml`；任何一步失败都回到原来的运行配置和文件。只有“切换到已保存的订阅”允许退回该订阅自己的缓存，新地址必须当场验证通过。刷新不在使用中的订阅只替换它的缓存，不重载内核。
 - 自定义规则独立存 `rules.yaml`；归一化后放在订阅或内置规则之前。无效内容不写入。IP 网段规则可对实际解析出的目的 IP 匹配；域名检查接口只解释用户规则，不代替 DNS / 复杂订阅匹配。
 - HTTP 规则资源跟随订阅更新，内核独立刷新间隔设为 0；下载直连 → 显式备用 → 已固定的当前节点。已有资源失败可保留同身份缓存并报告，初次必需资源失败拒绝候选。规则文件按请求身份（包含规范化认证头）与内容哈希保存不可变快照；来源缓存的 `info.rule_files` 绑定已接受路径，失败或中断不覆盖旧资源，用户规则重建也保留快照。旧版固定路径仅在加载已接受缓存时迁移，不用于新在线候选。
 - `GET/POST/DELETE /api/checks` 管理一个有时限、可取消的异步任务；`generation` 防止旧来源结果用于新配置。手动延迟结果单独保留，网站测试不覆盖它。
@@ -129,7 +130,11 @@ python3 scripts/acceptance/clean_room.py --binary ./fly --install
 | API | 作用 |
 |---|---|
 | GET /api/info | 本机 ready、订阅状态、generation、当前节点及独立健康记录 |
-| GET/POST /api/subscription | 读取设置；验证 URL / 本地内容后更换，POST 成功才表示接受 |
+| GET/POST /api/profiles | 列出全部订阅（含各自的缓存记录）/ 添加并启用；POST 成功才表示已验证并生效 |
+| PATCH/DELETE /api/profiles/{id} | 修改一份订阅（改地址先重新验证）/ 删除；`{id}` 也接受名称 |
+| PUT /api/profiles/current | 切换到一份已保存的订阅 |
+| POST /api/profiles/{id}/update | 更新一份订阅：当前订阅异步，其它同步返回结果 |
+| GET/POST /api/subscription | 旧接口，作用于当前订阅：读取设置 / 验证 URL 或本地内容后替换 |
 | POST /api/update | 启动现有来源更新，info 报进度 / 错误 |
 | GET /api/proxies, PUT /api/select | 简化节点视图 / 手动选择；history 使用目标状态校验后的记录 |
 | GET /api/rules | 有效顶层规则和资源条数 |
@@ -138,6 +143,6 @@ python3 scripts/acceptance/clean_room.py --binary ./fly --install
 | GET/POST/DELETE /api/checks | 查询、启动 latency/sites/browser、取消；GET 还返回独立延迟记录 |
 | POST /api/test | 旧接口兼容，最多等 20 秒，仅返回完成的观察；新 UI 使用 checks |
 
-所有管理 API 仍只在回环地址、合法 Host / Origin 下使用；响应不缓存。错误脱敏覆盖 HTTP 地址和节点分享 URI，不公开令牌或认证头。
+请求与响应的字段见 [API.md](API.md)。所有管理 API 仍只在回环地址、合法 Host / Origin 下使用；响应不缓存。错误脱敏覆盖 HTTP 地址和节点分享 URI，不公开令牌或认证头。
 
 私有数据目录可用绝对路径 FLY_HOME 指定，所有关联命令必须使用同一目录。普通用户按默认 ~/.fly 使用即可。守护进程采用 Unix 接口，当前安装 / GUI 实测范围是 macOS；Windows 不属于支持范围。

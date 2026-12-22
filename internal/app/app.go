@@ -34,7 +34,10 @@ type App struct {
 	resourceRefresh   bool
 	DownloadRoute     string
 	generation        uint64
-	starting          bool // 订阅尚未加载完成（控制台已可访问，代理未就绪）
+	starting          bool                 // 订阅尚未加载完成（控制台已可访问，代理未就绪）
+	profileErr        map[string]string    // 最近一次后台刷新失败的订阅，按 id
+	profileInfo       map[string]*sub.Info // 各订阅最近一次接受的内容记录
+	lastAttempt       map[string]time.Time // 非当前订阅最近一次后台刷新的时间
 }
 
 func (a *App) SetStarting(b bool) {
@@ -68,43 +71,68 @@ func New() (*App, error) {
 	return &App{Dir: dir, Cfg: cfg}, nil
 }
 
-func (a *App) ConfigSnapshot() config.Config { a.mu.Lock(); defer a.mu.Unlock(); return *a.Cfg }
+func (a *App) ConfigSnapshot() config.Config {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.Cfg.Clone()
+}
+
+// Active returns the running profile, or a zero Profile before any subscription exists.
+func (a *App) Active() config.Profile { return a.ConfigSnapshot().Active() }
+
+// nextConfig returns an editable copy of the configuration for one transaction.
+func (a *App) nextConfig() *config.Config {
+	cfg := a.ConfigSnapshot()
+	return &cfg
+}
 func (a *App) HasSubscription() bool {
-	c := a.ConfigSnapshot()
-	return c.Imported || c.SubscriptionURL != ""
+	return a.ConfigSnapshot().Current != ""
 }
 func (a *App) Generation() uint64 { a.mu.Lock(); defer a.mu.Unlock(); return a.generation }
 func (a *App) SourceStatus() (bool, string) {
+	cfg := a.ConfigSnapshot()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.Cfg.Imported, a.DownloadRoute
+	return cfg.Active().Imported, a.DownloadRoute
 }
-func (a *App) fetchOptions() sub.FetchOptions {
-	c := a.ConfigSnapshot()
-	opt := sub.FetchOptions{ProxyURL: c.DownloadProxy}
-	if p, err := core.SelectedProxy(); err == nil {
-		opt.FallbackDial = core.ProxyDial(p)
+
+// ProfileErrors reports the last failed background refresh per profile id.
+func (a *App) ProfileErrors() map[string]string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := map[string]string{}
+	for id, err := range a.profileErr {
+		out[id] = err
 	}
-	return opt
+	return out
 }
-func (a *App) sourceKey() string {
-	if a.Cfg.Imported {
-		return "local-import"
+func (a *App) setProfileErr(id, message string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.profileErr == nil {
+		a.profileErr = map[string]string{}
 	}
-	return a.Cfg.SubscriptionURL
+	if message == "" {
+		delete(a.profileErr, id)
+		return
+	}
+	a.profileErr[id] = message
 }
+
+func (a *App) fetchOptions() sub.FetchOptions { return optionsFor(a.Active()) }
+func (a *App) sourceKey() string              { return a.Active().Source() }
 
 // LoadSubscription prepares a candidate. Cache fallback is only for its accepted source.
 func (a *App) LoadSubscription() error {
 	if !a.HasSubscription() {
 		return fmt.Errorf("请先在管理网页填写订阅地址或导入订阅文件")
 	}
-	if a.Cfg.Imported {
+	if a.Active().Imported {
 		return a.loadFromCache()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	body, info, route, err := sub.FetchWithOptions(ctx, a.SubscriptionURL(), a.fetchOptions())
+	body, info, route, err := sub.FetchWithOptions(ctx, a.Active().URL, a.fetchOptions())
 	if err == nil {
 		body, err = sub.ExpandProviders(ctx, body, a.fetchOptions())
 	}
@@ -181,7 +209,7 @@ func parseBody(body []byte) (proxies []map[string]any, rules core.Routing, skipp
 
 func (a *App) loadFromCache() error {
 	body, info, ok := sub.LoadSourceCache(a.Dir, a.sourceKey())
-	if !ok && !a.Cfg.Imported {
+	if !ok && !a.Active().Imported {
 		// One-time compatibility path: only a cold start of the accepted URL may migrate legacy data.
 		if !sub.HasSourceCaches(a.Dir) {
 			body, info, ok = sub.LoadCache(a.Dir)
@@ -195,7 +223,7 @@ func (a *App) loadFromCache() error {
 	}
 	a.resourceRefresh = false
 	a.DownloadRoute = "本地文件"
-	if !a.Cfg.Imported {
+	if !a.Active().Imported {
 		a.DownloadRoute = "缓存"
 	}
 	if info.LegacyCache {
@@ -216,6 +244,9 @@ func (a *App) applyResult(proxies []map[string]any, rules core.Routing, skipped 
 	})
 	if err != nil {
 		return err
+	}
+	if info != nil {
+		info.Nodes, info.Skipped = len(proxies), skipped
 	}
 	a.mu.Lock()
 	a.Info = info
@@ -294,6 +325,7 @@ func (a *App) Refresh() error {
 		a.setLastErr("缓存保存失败，原配置已保留，请检查数据目录权限/磁盘空间")
 		return fmt.Errorf("缓存保存失败，原配置已保留，请检查数据目录权限/磁盘空间")
 	}
+	candidate.Cfg.Touch(cfg.Current, time.Now())
 	a.adopt(candidate)
 	return nil
 }
@@ -301,107 +333,12 @@ func (a *App) adopt(candidate *App) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.Info, a.Nodes, a.Skipped, a.LastErr, a.cfgBytes, a.cacheBody = candidate.Info, candidate.Nodes, candidate.Skipped, candidate.LastErr, candidate.cfgBytes, candidate.cacheBody
-	a.Cfg.SubscriptionURL = candidate.Cfg.SubscriptionURL
-	a.Cfg.DownloadProxy = candidate.Cfg.DownloadProxy
-	a.Cfg.Imported = candidate.Cfg.Imported
+	a.Cfg = candidate.Cfg
 	a.DownloadRoute = candidate.DownloadRoute
 	a.generation++
-}
-
-// ChangeSubscription validates a completely new source without consulting the old cache.
-// The request is synchronous so a successful response means the candidate really activated.
-func (a *App) ChangeSubscription(ctx context.Context, rawURL, downloadProxy string, imported []byte) error {
-	a.refreshMu.Lock()
-	defer a.refreshMu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	rawURL = strings.TrimSpace(rawURL)
-	downloadProxy = strings.TrimSpace(downloadProxy)
-	if err := sub.ValidateProxy(downloadProxy); err != nil {
-		return err
+	if candidate.Cfg != nil {
+		a.rememberLocked(candidate.Cfg.Current, candidate.Info)
 	}
-	old := a.ConfigSnapshot()
-	cfg := old
-	cfg.SubscriptionURL = rawURL
-	cfg.DownloadProxy = downloadProxy
-	cfg.Imported = imported != nil
-	if err := cfg.Validate(); err != nil {
-		return err
-	}
-	candidate := &App{Dir: a.Dir, Cfg: &cfg}
-	opt := candidate.fetchOptions()
-	var body []byte
-	var info *sub.Info
-	var route string
-	var err error
-	if imported != nil {
-		if len(imported) == 0 || len(imported) > sub.MaxBody {
-			return fmt.Errorf("文件为空或超过 8 MiB")
-		}
-		cfg.SubscriptionURL = ""
-		body = imported
-		info = &sub.Info{FetchedAt: time.Now()}
-		route = "本地文件"
-	} else {
-		body, info, route, err = sub.FetchWithOptions(ctx, rawURL, opt)
-		if err != nil {
-			return err
-		}
-	}
-	body, err = sub.ExpandProviders(ctx, body, opt)
-	if err != nil {
-		return err
-	}
-	if err = candidate.prepare(body, info); err != nil {
-		return err
-	}
-	candidate.DownloadRoute = route
-	candidate.resourceRefresh = true
-	if err = candidate.prepareRuleResources(ctx); err != nil {
-		return err
-	}
-	if ctx.Err() != nil {
-		return fmt.Errorf("操作已取消，原配置已保留")
-	}
-	// Activate first. A parse/port failure never writes the replacement URL to disk.
-	if err = candidate.StartCore(); err != nil {
-		a.rollbackCore()
-		return err
-	}
-	rollback := func(problem string) error {
-		if err := a.rollbackCore(); err != nil {
-			return fmt.Errorf("%s；旧内核配置恢复失败，请重新启动并检查端口", problem)
-		}
-		return fmt.Errorf("%s", problem)
-	}
-	// Bind a legacy cache to the previously accepted source before creating a different record.
-	if !sub.HasSourceCaches(a.Dir) && old.SubscriptionURL != "" && !old.Imported {
-		if legacy, meta, ok := sub.LoadCache(a.Dir); ok {
-			if err = sub.SaveSourceCache(a.Dir, old.SubscriptionURL, legacy, meta); err != nil {
-				return rollback("旧订阅缓存迁移失败，请检查磁盘空间/权限")
-			}
-		}
-	}
-	previousBody, previousInfo, previousOK := sub.LoadSourceCache(a.Dir, candidate.sourceKey())
-	if err = sub.SaveSourceCache(a.Dir, candidate.sourceKey(), body, info); err != nil {
-		return rollback("新订阅缓存保存失败，原配置已保留，请检查磁盘空间/权限")
-	}
-	// Each source has its own atomically written cache. Persisting the URL last keeps
-	// either the old or the new source recoverable even if the process stops here.
-	if err = config.Save(a.Dir, &cfg); err != nil {
-		var restoreErr error
-		if previousOK {
-			restoreErr = sub.SaveSourceCache(a.Dir, candidate.sourceKey(), previousBody, previousInfo)
-		} else {
-			restoreErr = sub.RemoveSourceCache(a.Dir, candidate.sourceKey())
-		}
-		if restoreErr != nil {
-			return rollback("配置写入失败；缓存回滚也失败，请检查磁盘空间/权限后重新启动")
-		}
-		return rollback("配置保存失败，原配置已保留，请检查数据目录权限/磁盘空间")
-	}
-	a.adopt(candidate)
-	return nil
 }
 
 // rollbackCore restores the previous runtime after an activation/persistence failure.
@@ -429,22 +366,8 @@ func (a *App) Snapshot() (info *sub.Info, nodes, skipped int, lastErr string) {
 	return a.Info, a.Nodes, a.Skipped, a.LastErr
 }
 
-func (a *App) SubscriptionURL() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.Cfg.SubscriptionURL
-}
-func (a *App) SetSubscriptionURL(u string) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	old := a.Cfg.SubscriptionURL
-	a.Cfg.SubscriptionURL = u
-	if err := config.Save(a.Dir, a.Cfg); err != nil {
-		a.Cfg.SubscriptionURL = old
-		return err
-	}
-	return nil
-}
+// SubscriptionURL is the address of the running profile; empty for local imports.
+func (a *App) SubscriptionURL() string { return a.Active().URL }
 
 // Initialize keeps the management page available even if a subscription is absent or invalid.
 func (a *App) Initialize() error {

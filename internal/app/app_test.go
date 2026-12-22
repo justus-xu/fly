@@ -49,7 +49,7 @@ func TestInvalidRefreshKeepsRuntimeAndCache(t *testing.T) {
 	defer source.Close()
 	dir := t.TempDir()
 	cfg := config.Default("")
-	cfg.SubscriptionURL = source.URL
+	cfg.AddSingle(source.URL, false)
 	cfg.MixedPort = 0
 	a := &App{Dir: dir, Cfg: cfg, Nodes: 7, cfgBytes: []byte("previous")}
 	if err := os.WriteFile(filepath.Join(dir, "sub-cache.txt"), []byte("previous-cache"), 0600); err != nil {
@@ -70,7 +70,6 @@ func TestInvalidRefreshKeepsRuntimeAndCache(t *testing.T) {
 func TestEmptySubscriptionDoesNotUseCache(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Default("")
-	cfg.SubscriptionURL = ""
 	cfg.MixedPort = 0
 	a := &App{Dir: dir, Cfg: cfg}
 	if err := os.WriteFile(filepath.Join(dir, "sub-cache.txt"), []byte("proxies:\n  - {name: cached, type: http, server: example.org, port: 80}\n"), 0600); err != nil {
@@ -111,7 +110,7 @@ func TestColdStartFallsBackAfterInvalidCoreConfig(t *testing.T) {
 	defer source.Close()
 	dir := t.TempDir()
 	cfg := config.Default("")
-	cfg.SubscriptionURL = source.URL
+	cfg.AddSingle(source.URL, false)
 	cfg.MixedPort = 0
 	cached := []byte("proxies:\n  - {name: cached, type: http, server: 127.0.0.1, port: 1}\nrules:\n  - MATCH,DIRECT\n")
 	if err := os.WriteFile(filepath.Join(dir, "sub-cache.txt"), cached, 0600); err != nil {
@@ -131,7 +130,7 @@ func TestLegacyCacheDoesNotClaimVerifiedSource(t *testing.T) {
 	defer source.Close()
 	dir := t.TempDir()
 	cfg := config.Default("")
-	cfg.SubscriptionURL = source.URL
+	cfg.AddSingle(source.URL, false)
 	cfg.MixedPort = 0
 	body := []byte("proxies:\n- {name: legacy, type: http, server: 127.0.0.1, port: 1}\nrules:\n- MATCH,DIRECT\n")
 	if err := os.WriteFile(filepath.Join(dir, "sub-cache.txt"), body, 0600); err != nil {

@@ -68,3 +68,19 @@ func RemoveSourceCache(dir, source string) error {
 	}
 	return err
 }
+
+// CopySourceCache gives `to` the last accepted content of `from` without touching `from`.
+// Migration uses it when a record changes its key; nothing is written when `to` already exists.
+func CopySourceCache(dir, from, to string) error {
+	if from == to {
+		return nil
+	}
+	if _, _, ok := LoadSourceCache(dir, to); ok {
+		return nil
+	}
+	body, info, ok := LoadSourceCache(dir, from)
+	if !ok {
+		return nil
+	}
+	return SaveSourceCache(dir, to, body, info)
+}

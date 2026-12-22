@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -24,6 +25,7 @@ import (
 	"fly/internal/server"
 	"fly/internal/sub"
 	"fly/internal/upgrade"
+	mihomolog "github.com/metacubex/mihomo/log"
 )
 
 const version = "0.1.0"
@@ -55,6 +57,8 @@ func main() {
 		cmdUI()
 	case "update":
 		cmdUpdate()
+	case "sub":
+		cmdSub()
 	case "init":
 		cmdInit()
 	case "upgrade":
@@ -83,7 +87,8 @@ func usage() {
   fly restart    重启
   fly status     运行状态与当前节点
   fly ui         打开控制台页面
-  fly update     立即刷新订阅并热重载
+  fly update     立即刷新订阅并热重载（--all 刷新全部订阅）
+  fly sub        管理多份订阅：list | add <url> | import <file> | use <名称> | update [名称] | rm <名称>
   fly upgrade    把 fly 升级到仓库最新版（--check 只检查；需要源码目录和 Go）
   fly init       查看/修改配置（--url <订阅地址> --port <代理端口> --admin <本机管理地址>）
 `)
@@ -189,16 +194,7 @@ func serve(daemonized bool) {
 	if err := a.Initialize(); err != nil {
 		fmt.Fprintln(os.Stderr, "订阅未就绪，可在管理网页修改地址:", err)
 	}
-	go func() {
-		for range time.Tick(time.Duration(a.Cfg.RefreshHours) * time.Hour) {
-			if !a.HasSubscription() || a.ConfigSnapshot().Imported {
-				continue
-			}
-			if err := a.Refresh(); err != nil {
-				fmt.Println("定时刷新订阅失败:", err)
-			}
-		}
-	}()
+	go a.AutoRefresh(context.Background(), func(err error) { fmt.Println(err) })
 	if !daemonized {
 		info, nodes, skipped, lastErr := a.Snapshot()
 		fmt.Printf("订阅解析: %d 个节点（跳过 %d）\n", nodes, skipped)
@@ -262,45 +258,99 @@ func getJSON(url string, out any) error {
 }
 
 func cmdUpdate() {
+	fs := flag.NewFlagSet("update", flag.ExitOnError)
+	all := fs.Bool("all", false, "刷新全部订阅")
+	_ = fs.Parse(os.Args[2:])
 	a := mustApp()
-	resp, err := localClient.Post("http://"+a.Cfg.AdminAddr+"/api/update", "", nil)
+	if daemon.Running(a.Dir) == 0 {
+		fatal(fmt.Errorf("fly 未运行；请先 fly start"))
+	}
+	rows, err := profiles(a)
 	if err != nil {
-		fatal(fmt.Errorf("无法连接 fly（是否在运行？）: %w", err))
+		fatal(err)
 	}
-	if resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
-		resp.Body.Close()
-		fatal(fmt.Errorf("更新失败: %s", body))
-	}
-	resp.Body.Close()
-	fmt.Print("正在刷新订阅")
-	for i := 0; i < 60; i++ {
-		time.Sleep(2 * time.Second)
-		fmt.Print(".")
-		var info struct {
-			LastErr   string `json:"last_err"`
-			Updating  bool   `json:"updating"`
-			UpdateErr string `json:"update_err"`
-			Nodes     int    `json:"nodes"`
-			Current   string `json:"current"`
+	var targets []*profileRow
+	switch {
+	case *all:
+		// Inactive profiles update synchronously, so the running one goes last.
+		for i := range rows {
+			if !rows[i].Current {
+				targets = append(targets, &rows[i])
+			}
 		}
-		if err := getJSON("http://"+a.Cfg.AdminAddr+"/api/info", &info); err == nil {
-			if !info.Updating {
-				fmt.Println()
-				if info.LastErr != "" {
-					fmt.Println("刷新失败，继续使用缓存:", info.LastErr)
-					os.Exit(1)
-				}
-				if info.UpdateErr != "" {
-					fmt.Println("刷新失败:", info.UpdateErr)
-					os.Exit(1)
-				}
-				fmt.Printf("刷新完成：%d 个节点，当前节点 %s\n", info.Nodes, info.Current)
-				return
+		for i := range rows {
+			if rows[i].Current {
+				targets = append(targets, &rows[i])
+			}
+		}
+	case fs.NArg() > 0:
+		row, ok := findProfile(rows, fs.Arg(0))
+		if !ok {
+			fatal(fmt.Errorf("没有名为「%s」的订阅", fs.Arg(0)))
+		}
+		targets = append(targets, row)
+	default:
+		for i := range rows {
+			if rows[i].Current {
+				targets = append(targets, &rows[i])
 			}
 		}
 	}
+	if len(targets) == 0 {
+		fatal(fmt.Errorf("尚无订阅；用 fly sub add <url> 添加"))
+	}
+	failed := false
+	for _, row := range targets {
+		if err := refresh(a, row); err != nil {
+			fmt.Fprintln(os.Stderr, "错误:", err)
+			failed = true
+		}
+	}
+	if failed {
+		os.Exit(1)
+	}
+}
+
+// refresh asks the running daemon to update one subscription (nil = the running
+// one) and reports the outcome once the daemon is idle again.
+func refresh(a *app.App, row *profileRow) error {
+	path := "/api/update"
+	if row != nil {
+		path = "/api/profiles/" + url.PathEscape(row.ID) + "/update"
+	}
+	if _, err := request(a, http.MethodPost, path, nil, 130*time.Second); err != nil {
+		return fmt.Errorf("更新失败: %w", err)
+	}
+	fmt.Print("正在刷新订阅")
+	var info struct {
+		LastErr   string `json:"last_err"`
+		UpdateErr string `json:"update_err"`
+		Updating  bool   `json:"updating"`
+		Nodes     int    `json:"nodes"`
+		Current   string `json:"current"`
+	}
+	for i := 0; i < 60; i++ {
+		time.Sleep(2 * time.Second)
+		fmt.Print(".")
+		if err := getJSON("http://"+a.Cfg.AdminAddr+"/api/info", &info); err != nil || info.Updating {
+			continue
+		}
+		fmt.Println()
+		if info.UpdateErr != "" {
+			return fmt.Errorf("更新失败: %s", info.UpdateErr)
+		}
+		if row != nil && !row.Current {
+			fmt.Printf("订阅「%s」已更新\n", row.Name)
+			return nil
+		}
+		if info.LastErr != "" {
+			return fmt.Errorf("刷新失败，继续使用缓存: %s", info.LastErr)
+		}
+		fmt.Printf("刷新完成：%d 个节点，当前节点 %s\n", info.Nodes, orNA(info.Current))
+		return nil
+	}
 	fmt.Println("\n仍在刷新，稍后可用 fly status 查看")
+	return nil
 }
 
 func cmdStatus() {
@@ -314,16 +364,20 @@ func cmdStatus() {
 	}
 	fmt.Printf("状态: 运行中（pid %d）\n", pid)
 	var info struct {
-		ProxyPort    int    `json:"proxy_port"`
-		Nodes        int    `json:"nodes"`
-		Current      string `json:"current"`
-		AutoNow      string `json:"auto_now"`
-		LastErr      string `json:"last_err"`
-		UpdateErr    string `json:"update_err"`
-		Updating     bool   `json:"updating"`
-		Starting     bool   `json:"starting"`
-		AdminAddr    string `json:"admin_addr"`
-		Ready        bool   `json:"ready"`
+		ProxyPort int    `json:"proxy_port"`
+		Nodes     int    `json:"nodes"`
+		Current   string `json:"current"`
+		AutoNow   string `json:"auto_now"`
+		LastErr   string `json:"last_err"`
+		UpdateErr string `json:"update_err"`
+		Updating  bool   `json:"updating"`
+		Starting  bool   `json:"starting"`
+		AdminAddr string `json:"admin_addr"`
+		Ready     bool   `json:"ready"`
+		Profile   *struct {
+			Name string `json:"name"`
+			Host string `json:"host"`
+		} `json:"profile"`
 		Subscription *struct {
 			Used   int64 `json:"used"`
 			Total  int64 `json:"total"`
@@ -335,6 +389,9 @@ func cmdStatus() {
 		return
 	}
 	fmt.Printf("Proxy Switcher 代理: 127.0.0.1:%d（HTTP / SOCKS5）\n管理网页: http://%s\n", info.ProxyPort, info.AdminAddr)
+	if info.Profile != nil && info.Profile.Name != "" {
+		fmt.Printf("订阅: %s（%s）\n", info.Profile.Name, info.Profile.Host)
+	}
 	if info.Starting {
 		fmt.Println("订阅: 正在启动加载（订阅源慢时可能需要 1-2 分钟），稍后再查")
 		return
@@ -377,7 +434,7 @@ func orNA(s string) string {
 
 func cmdInit() {
 	fs := flag.NewFlagSet("init", flag.ExitOnError)
-	source := fs.String("url", "", "验证并更换订阅地址（推荐使用管理网页）")
+	source := fs.String("url", "", "验证并更换当前订阅的地址（添加更多订阅请用 fly sub add）")
 	port := fs.Int("port", 0, "本地代理端口")
 	admin := fs.String("admin", "", "本机管理地址，例如 127.0.0.1:7889")
 	_ = fs.Parse(os.Args[2:])
@@ -401,7 +458,7 @@ func cmdInit() {
 			fatal(err)
 		}
 		if active {
-			data, _ := json.Marshal(map[string]string{"url": *source, "download_proxy": a.Cfg.DownloadProxy})
+			data, _ := json.Marshal(map[string]string{"url": *source, "download_proxy": a.Cfg.Active().DownloadProxy})
 			client := &http.Client{Transport: localClient.Transport, Timeout: 120 * time.Second}
 			resp, err := client.Post("http://"+a.Cfg.AdminAddr+"/api/subscription", "application/json", bytes.NewReader(data))
 			if err != nil {
@@ -422,7 +479,7 @@ func cmdInit() {
 				fatal(err)
 			}
 			defer core.StopMixed()
-			if err := a.ChangeSubscription(context.Background(), *source, a.Cfg.DownloadProxy, nil); err != nil {
+			if err := a.ChangeSubscription(context.Background(), *source, a.Cfg.Active().DownloadProxy, nil); err != nil {
 				fatal(err)
 			}
 		}
@@ -435,10 +492,320 @@ func cmdInit() {
 	}
 	fmt.Printf("配置文件: %s\n", filepath.Join(a.Dir, "fly.yaml"))
 	description := "尚未设置"
-	if a.Cfg.Imported {
-		description = "本地导入"
-	} else if a.Cfg.SubscriptionURL != "" {
-		description = "已设置（管理页可查看）"
+	if p := a.Cfg.Active(); p.ID != "" {
+		if p.Imported {
+			description = "本地导入：" + p.Name
+		} else {
+			description = p.Name + "（" + p.Host() + "）"
+		}
 	}
 	fmt.Printf("订阅来源: %s\n代理端口: %d\n管理网页: http://%s\n", description, a.Cfg.MixedPort, a.Cfg.AdminAddr)
+}
+
+// profileRow is one saved subscription as the console API describes it.
+type profileRow struct {
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Host         string     `json:"host"`
+	Imported     bool       `json:"imported"`
+	Current      bool       `json:"current"`
+	RefreshHours int        `json:"refresh_hours"`
+	Error        string     `json:"error"`
+	Info         *usageInfo `json:"info"`
+}
+
+// usageInfo is what fly recorded about a subscription's last accepted content.
+type usageInfo struct {
+	Used      int64 `json:"used"`
+	Total     int64 `json:"total"`
+	Expire    int64 `json:"expire"`
+	FetchedAt int64 `json:"fetched_at"`
+	Nodes     int   `json:"nodes"`
+}
+
+func findProfile(rows []profileRow, query string) (*profileRow, bool) {
+	for i := range rows {
+		if rows[i].ID == query || strings.EqualFold(rows[i].Name, query) {
+			return &rows[i], true
+		}
+	}
+	return nil, false
+}
+
+// profiles lists the saved subscriptions, asking the daemon when it runs and
+// reading ~/.fly otherwise.
+func profiles(a *app.App) ([]profileRow, error) {
+	if daemon.Running(a.Dir) == 0 {
+		var rows []profileRow
+		for _, st := range a.ProfileStates() {
+			row := profileRow{ID: st.Profile.ID, Name: st.Profile.Name, Host: st.Profile.Host(), Imported: st.Profile.Imported, Current: st.Current, RefreshHours: st.Profile.RefreshHours, Error: st.Err}
+			if st.Info != nil {
+				row.Info = &usageInfo{st.Info.Used(), st.Info.Total, st.Info.Expire, st.Info.FetchedAt.Unix(), st.Info.Nodes}
+			}
+			rows = append(rows, row)
+		}
+		return rows, nil
+	}
+	data, err := request(a, http.MethodGet, "/api/profiles", nil, 8*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	var list struct {
+		Profiles []profileRow `json:"profiles"`
+	}
+	if err = json.Unmarshal(data, &list); err != nil {
+		return nil, err
+	}
+	return list.Profiles, nil
+}
+
+func printProfiles(rows []profileRow) {
+	if len(rows) == 0 {
+		fmt.Println("尚无订阅。添加：fly sub add <url>   导入文件：fly sub import <file>")
+		return
+	}
+	fmt.Printf("已保存 %d 个订阅（* 为当前使用）\n", len(rows))
+	for _, row := range rows {
+		mark := " "
+		if row.Current {
+			mark = "*"
+		}
+		kind := row.Host
+		if row.Imported {
+			kind = "本地文件"
+		}
+		fmt.Printf("%s %-20s %s", mark, row.Name, kind)
+		if row.Info != nil && row.Info.Nodes > 0 {
+			fmt.Printf("   %d 个节点", row.Info.Nodes)
+		}
+		switch {
+		case row.Imported:
+		case row.RefreshHours > 0:
+			fmt.Printf("   每 %d 小时更新", row.RefreshHours)
+		default:
+			fmt.Print("   不自动更新")
+		}
+		fmt.Println()
+		if row.Error != "" {
+			fmt.Printf("    ! 上次更新失败: %s\n", row.Error)
+		}
+	}
+}
+
+// parseFlags accepts flags on either side of the positional arguments, so both
+// "fly sub add --name X <url>" and "fly sub add <url> --name X" work.
+func parseFlags(fs *flag.FlagSet, args []string) []string {
+	var positional []string
+	for len(args) > 0 {
+		_ = fs.Parse(args) // flag.ExitOnError reports a bad flag and exits itself
+		rest := fs.Args()
+		if len(rest) == 0 {
+			break
+		}
+		positional = append(positional, rest[0])
+		args = rest[1:]
+	}
+	return positional
+}
+
+// request sends one JSON request to the running daemon. A refused change comes
+// back as the daemon's own message, which never contains a subscription address.
+func request(a *app.App, method, path string, payload any, timeout time.Duration) ([]byte, error) {
+	var body io.Reader
+	if payload != nil {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequest(method, "http://"+a.Cfg.AdminAddr+path, body)
+	if err != nil {
+		return nil, err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	client := &http.Client{Transport: localClient.Transport, Timeout: timeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("无法连接 fly（是否在运行？）: %w", err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 {
+		if len(data) == 0 {
+			return nil, fmt.Errorf("fly 返回 %d", resp.StatusCode)
+		}
+		return nil, fmt.Errorf("%s", sub.Redact(string(data)))
+	}
+	return data, nil
+}
+
+// online reports whether changes must go through the daemon. An offline fly is
+// started for a moment so a new profile is really validated before it is saved.
+func online(a *app.App) bool { return daemon.Running(a.Dir) != 0 }
+
+func withCore(a *app.App, change func() error) {
+	// The core's startup chatter belongs in the daemon log, not on a terminal.
+	mihomolog.SetLevel(mihomolog.WARNING)
+	if err := core.Init(a.Dir); err != nil {
+		fatal(err)
+	}
+	defer core.StopMixed()
+	if err := change(); err != nil {
+		fatal(err)
+	}
+}
+
+// cmdSub manages the saved subscriptions: fly sub list | add | import | use | update | rm.
+func cmdSub() {
+	if len(os.Args) < 3 {
+		a := mustApp()
+		rows, err := profiles(a)
+		if err != nil {
+			fatal(err)
+		}
+		printProfiles(rows)
+		return
+	}
+	action := os.Args[2]
+	if action == "list" || action == "ls" {
+		a := mustApp()
+		rows, err := profiles(a)
+		if err != nil {
+			fatal(err)
+		}
+		printProfiles(rows)
+		return
+	}
+	fs := flag.NewFlagSet("fly sub "+action, flag.ExitOnError)
+	name := fs.String("name", "", "显示名称（留空则使用服务商给的名称或域名）")
+	proxy := fs.String("proxy", "", "备用下载代理，例如 http://127.0.0.1:7897")
+	ua := fs.String("ua", "", "下载时使用的 User-Agent（留空为 clash.meta/fly）")
+	interval := fs.Int("interval", config.DefaultRefreshHours, "自动更新间隔（小时，0 表示不自动更新）")
+	insecure := fs.Bool("insecure", false, "接受无效或自签名证书")
+	args := parseFlags(fs, os.Args[3:])
+	a := mustApp()
+	switch action {
+	case "add", "import":
+		if len(args) != 1 {
+			fatal(fmt.Errorf("用法：fly sub %s <%s> [--name 名称]", action, map[string]string{"add": "url", "import": "file"}[action]))
+		}
+		p := config.Profile{Name: *name, DownloadProxy: *proxy, UserAgent: *ua, InsecureTLS: *insecure, RefreshHours: *interval}
+		var content []byte
+		if action == "add" {
+			p.URL = args[0]
+		} else {
+			data, err := os.ReadFile(args[0])
+			if err != nil {
+				fatal(err)
+			}
+			content = data
+		}
+		subSave(a, p, content)
+	case "use":
+		if len(args) != 1 {
+			fatal(fmt.Errorf("用法：fly sub use <名称>"))
+		}
+		subUse(a, args[0])
+	case "rm", "remove":
+		if len(args) != 1 {
+			fatal(fmt.Errorf("用法：fly sub rm <名称>"))
+		}
+		subRemove(a, args[0])
+	case "update":
+		if len(args) > 1 {
+			fatal(fmt.Errorf("用法：fly sub update [名称]"))
+		}
+		if !online(a) {
+			fatal(fmt.Errorf("fly 未运行；请先 fly start"))
+		}
+		rows, err := profiles(a)
+		if err != nil {
+			fatal(err)
+		}
+		var targets []*profileRow
+		if len(args) == 1 {
+			row, ok := findProfile(rows, args[0])
+			if !ok {
+				fatal(fmt.Errorf("没有名为「%s」的订阅", args[0]))
+			}
+			targets = append(targets, row)
+		} else {
+			for i := range rows {
+				if rows[i].Current {
+					targets = append(targets, &rows[i])
+				}
+			}
+		}
+		if len(targets) == 0 {
+			fatal(fmt.Errorf("尚无订阅；用 fly sub add <url> 添加"))
+		}
+		for _, row := range targets {
+			if err := refresh(a, row); err != nil {
+				fatal(err)
+			}
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "未知子命令 %q\n\n", action)
+		usage()
+		os.Exit(2)
+	}
+}
+
+// subSave validates a new subscription and makes it the active one.
+func subSave(a *app.App, p config.Profile, content []byte) {
+	if online(a) {
+		body := map[string]any{"name": p.Name, "download_proxy": p.DownloadProxy, "user_agent": p.UserAgent, "insecure_tls": p.InsecureTLS, "refresh_hours": p.RefreshHours}
+		if content != nil {
+			body["content"] = string(content)
+		} else {
+			body["url"] = p.URL
+		}
+		data, err := request(a, http.MethodPost, "/api/profiles", body, 130*time.Second)
+		if err != nil {
+			fatal(err)
+		}
+		var done struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(data, &done)
+		rows, _ := profiles(a)
+		if row, ok := findProfile(rows, done.ID); ok {
+			p.Name = row.Name
+		}
+	} else {
+		withCore(a, func() error {
+			saved, err := a.AddProfile(context.Background(), p, content)
+			p = saved
+			return err
+		})
+	}
+	fmt.Printf("订阅已验证并启用：%s\n", p.Name)
+}
+
+// subUse switches to a saved subscription by name or id.
+func subUse(a *app.App, query string) {
+	if online(a) {
+		if _, err := request(a, http.MethodPut, "/api/profiles/current", map[string]string{"id": query}, 130*time.Second); err != nil {
+			fatal(err)
+		}
+	} else {
+		withCore(a, func() error { return a.ActivateProfile(context.Background(), query) })
+	}
+	fmt.Printf("已切换到订阅 %s\n", query)
+}
+
+// subRemove deletes a saved subscription by name or id.
+func subRemove(a *app.App, query string) {
+	if online(a) {
+		if _, err := request(a, http.MethodDelete, "/api/profiles/"+url.PathEscape(query), nil, 130*time.Second); err != nil {
+			fatal(err)
+		}
+	} else {
+		// Removing the running profile activates another one or stops the proxy.
+		withCore(a, func() error { return a.RemoveProfile(context.Background(), query) })
+	}
+	fmt.Printf("已删除订阅 %s\n", query)
 }
