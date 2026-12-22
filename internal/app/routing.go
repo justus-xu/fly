@@ -194,8 +194,13 @@ func (a *App) ProviderRules(name, query string, offset, limit int) (any, error) 
 // bindRuleSnapshots accepts only generated, identity-bound content-addressed paths.
 // Rebuilding user rules must retain the exact resources of the accepted subscription.
 func bindRuleSnapshots(data []byte, info *sub.Info) ([]byte, error) {
+	// The resolution blocks are set aside so this map round trip cannot reorder them.
+	base, dns, hosts, err := sub.SplitResolution(data)
+	if err != nil {
+		return nil, err
+	}
 	var cfg map[string]any
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	if err := yaml.Unmarshal(base, &cfg); err != nil {
 		return nil, err
 	}
 	providers, _ := cfg["rule-providers"].(map[string]any)
@@ -209,7 +214,11 @@ func bindRuleSnapshots(data []byte, info *sub.Info) ([]byte, error) {
 			provider["path"] = info.RuleFiles[identity]
 		}
 	}
-	return yaml.Marshal(cfg)
+	data, err = yaml.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return sub.SpliceResolution(data, dns, hosts)
 }
 func validSnapshotPath(identity, path string) bool {
 	suffix, ok := strings.CutPrefix(path, identity+"-")
@@ -223,8 +232,12 @@ func validSnapshotPath(identity, path string) bool {
 // Rule files are immutable versions. The source-cache transaction commits their
 // paths only after activation, so failure or interruption cannot overwrite old rules.
 func (a *App) prepareRuleResources(ctx context.Context) error {
+	base, dns, hosts, err := sub.SplitResolution(a.cfgBytes)
+	if err != nil {
+		return err
+	}
 	var cfg map[string]any
-	if err := yaml.Unmarshal(a.cfgBytes, &cfg); err != nil {
+	if err = yaml.Unmarshal(base, &cfg); err != nil {
 		return err
 	}
 	providers, _ := cfg["rule-providers"].(map[string]any)
@@ -305,7 +318,11 @@ func (a *App) prepareRuleResources(ctx context.Context) error {
 		provider["path"] = path
 		snapshots[identity] = path
 	}
-	data, err := yaml.Marshal(cfg)
+	marshalled, err := yaml.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	data, err := sub.SpliceResolution(marshalled, dns, hosts)
 	if err != nil {
 		return err
 	}

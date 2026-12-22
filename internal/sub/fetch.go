@@ -3,10 +3,13 @@ package sub
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,7 +25,7 @@ import (
 
 const fetchUA = "clash.meta/fly"
 
-// Info 来自订阅响应头 subscription-userinfo。
+// Info 来自订阅响应头 subscription-userinfo 等字段，以及 fly 随缓存记录的结果。
 type Info struct {
 	Upload      int64             `json:"upload"`
 	Download    int64             `json:"download"`
@@ -30,7 +33,16 @@ type Info struct {
 	Expire      int64             `json:"expire"`
 	FetchedAt   time.Time         `json:"fetched_at"`
 	LegacyCache bool              `json:"legacy_cache,omitempty"`
-	RuleFiles   map[string]string `json:"rule_files,omitempty"` // private immutable resource snapshots, keyed by request identity
+	RuleFiles   map[string]string `json:"rule_files,omitempty"`   // private immutable resource snapshots, keyed by request identity
+	Title       string            `json:"title,omitempty"`        // content-disposition / profile-title
+	Home        string            `json:"home,omitempty"`         // profile-web-page-url
+	RefreshHint int               `json:"refresh_hint,omitempty"` // profile-update-interval, hours
+	Nodes       int               `json:"nodes,omitempty"`
+	Skipped     int               `json:"skipped,omitempty"`
+	// What the configuration contributed beyond its nodes.
+	Ignored []string `json:"ignored,omitempty"` // settings fly left out
+	Groups  int      `json:"groups,omitempty"`  // proxy-groups adopted
+	DNS     bool     `json:"dns,omitempty"`     // resolution settings adopted
 }
 
 func (i *Info) Used() int64 { return i.Upload + i.Download }
@@ -53,6 +65,8 @@ type FetchOptions struct {
 	Headers      http.Header
 	ProxyURL     string
 	FallbackDial func(context.Context, string, string) (net.Conn, error)
+	UserAgent    string // empty means fetchUA
+	InsecureTLS  bool   // accept self-signed or otherwise invalid certificates
 }
 
 func ValidateURL(raw string) error {
@@ -112,7 +126,7 @@ func safeDownloadError(err error) string {
 	}
 	var cert x509.UnknownAuthorityError
 	if errors.As(err, &cert) {
-		return "证书无法验证，请检查系统时间和证书环境"
+		return "证书无法验证，请检查系统时间和证书环境；自签证书可为该订阅开启“接受无效证书”（fly sub add --insecure）"
 	}
 	// Never include URLs, userinfo, node passwords or token-bearing paths in errors.
 	return "连接失败，请检查网络、服务地址或备用下载代理"
@@ -146,7 +160,15 @@ func FetchWithOptions(ctx context.Context, rawURL string, opt FetchOptions) ([]b
 		if ctx.Err() != nil {
 			break
 		}
-		tr := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 6 * time.Second}).DialContext, TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 8 * time.Second, DisableKeepAlives: true}
+		tr := &http.Transport{
+			Proxy:                 nil,
+			DialContext:           (&net.Dialer{Timeout: 6 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   6 * time.Second,
+			ResponseHeaderTimeout: 8 * time.Second,
+			DisableKeepAlives:     true,
+			// Only a profile that explicitly asked for it skips verification.
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: opt.InsecureTLS}, //nolint:gosec // opt-in per profile
+		}
 		if r.proxy != "" {
 			u, _ := url.Parse(r.proxy)
 			tr.Proxy = http.ProxyURL(u)
@@ -167,7 +189,7 @@ func FetchWithOptions(ctx context.Context, rawURL string, opt FetchOptions) ([]b
 			}
 			return nil
 		}}
-		b, i, err := fetchClient(ctx, client, rawURL, opt.Headers)
+		b, i, err := fetchClient(ctx, client, rawURL, opt)
 		tr.CloseIdleConnections()
 		if err == nil {
 			return b, i, r.name, nil
@@ -180,13 +202,16 @@ func FetchWithOptions(ctx context.Context, rawURL string, opt FetchOptions) ([]b
 	}
 	return nil, nil, "", fmt.Errorf("%s", strings.Join(failures, "；"))
 }
-func fetchClient(ctx context.Context, client *http.Client, rawURL string, headers http.Header) ([]byte, *Info, error) {
+func fetchClient(ctx context.Context, client *http.Client, rawURL string, opt FetchOptions) ([]byte, *Info, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, nil, err
 	}
 	req.Header.Set("User-Agent", fetchUA)
-	for k, values := range headers {
+	if opt.UserAgent != "" {
+		req.Header.Set("User-Agent", opt.UserAgent)
+	}
+	for k, values := range opt.Headers {
 		req.Header.Del(k)
 		for _, value := range values {
 			req.Header.Add(k, value)
@@ -211,8 +236,54 @@ func fetchClient(ctx context.Context, client *http.Client, rawURL string, header
 		return nil, nil, responseError{204}
 	}
 	info := parseUserInfoHeader(resp.Header.Get("Subscription-Userinfo"))
+	info.Title = profileTitle(resp.Header)
+	info.Home = homePage(resp.Header)
+	info.RefreshHint = updateInterval(resp.Header.Get("Profile-Update-Interval"))
 	info.FetchedAt = time.Now()
 	return b, info, nil
+}
+
+// profileTitle prefers the UTF-8 file name, then the plain one, then profile-title.
+func profileTitle(h http.Header) string {
+	disposition := h.Get("Content-Disposition")
+	if _, part, ok := strings.Cut(disposition, "filename*=UTF-8''"); ok {
+		if name, _, _ := strings.Cut(part, ";"); name != "" {
+			if decoded, err := url.PathUnescape(strings.Trim(name, "\" ")); err == nil && decoded != "" {
+				return decoded
+			}
+		}
+	}
+	if _, part, ok := strings.Cut(disposition, "filename="); ok {
+		name, _, _ := strings.Cut(part, ";")
+		return strings.Trim(strings.TrimSpace(name), "\" ")
+	}
+	// profile-title is plain text, or base64 marked with a "base64:" prefix.
+	title := strings.TrimSpace(h.Get("Profile-Title"))
+	if encoded, ok := strings.CutPrefix(title, "base64:"); ok {
+		if decoded, err := base64.StdEncoding.DecodeString(encoded); err == nil && len(decoded) > 0 {
+			title = string(decoded)
+		}
+	}
+	return strings.Trim(strings.TrimSpace(title), "\" ")
+}
+
+// homePage keeps only http(s) links to the provider's site.
+func homePage(h http.Header) string {
+	home := strings.TrimSpace(h.Get("Profile-Web-Page-Url"))
+	u, err := url.Parse(home)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return home
+}
+
+// updateInterval reads profile-update-interval, which is expressed in hours.
+func updateInterval(raw string) int {
+	hours, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || hours <= 0 || hours > 8760 {
+		return 0
+	}
+	return int(math.Ceil(hours))
 }
 
 func parseUserInfoHeader(h string) *Info {
@@ -269,56 +340,19 @@ var builtinPolicies = map[string]bool{
 	"PASS": true, "PASS-RULE": true, "COMPATIBLE": true,
 }
 
-// RewriteRules 采用订阅自带规则：把指向订阅分组的目标改写为主选择组，
-// 保留 RULE-SET/SUB-RULE，并保证以 MATCH 结尾。
+// RewriteRules 采用订阅自带规则：指向订阅分组的目标改写为主选择组，
+// 保留 RULE-SET/SUB-RULE，并保证以 MATCH 结尾。只有内置策略被原样保留。
 func RewriteRules(rules []string, target string) []string {
-	return rewriteRules(rules, target, true)
+	return AdoptRules(rules, policiesOnly, target, true)
 }
 
 func RewriteSubRules(rules []string, target string) []string {
-	return rewriteRules(rules, target, false)
+	return AdoptRules(rules, policiesOnly, target, false)
 }
 
-func rewriteRules(rules []string, target string, catchAll bool) []string {
-	out := make([]string, 0, len(rules)+1)
-	hasMatch := false
-	for _, r := range rules {
-		parts := strings.Split(strings.TrimSpace(r), ",")
-		for i := range parts {
-			parts[i] = strings.TrimSpace(parts[i])
-		}
-		if len(parts) == 0 || parts[0] == "" {
-			continue
-		}
-		typ := strings.ToUpper(strings.TrimSpace(parts[0]))
-		switch typ {
-		case "SUB-RULE":
-			out = append(out, strings.Join(parts, ","))
-			continue
-		case "MATCH":
-			if len(parts) == 2 && !builtinPolicies[parts[1]] {
-				parts[1] = target
-			}
-			out = append(out, strings.Join(parts, ","))
-			hasMatch = true
-			continue
-		}
-		if len(parts) < 3 {
-			continue
-		}
-		last := len(parts) - 1
-		for last > 0 && (parts[last] == "no-resolve" || parts[last] == "src") {
-			last--
-		}
-		if last > 0 && !builtinPolicies[parts[last]] {
-			parts[last] = target
-		}
-		out = append(out, strings.Join(parts, ","))
-	}
-	if catchAll && !hasMatch {
-		out = append(out, "MATCH,"+target)
-	}
-	return out
+// policiesOnly accepts the built-in policies and nothing else.
+func policiesOnly(name string) (string, bool) {
+	return name, builtinPolicies[name]
 }
 
 func min(a, b int) int {

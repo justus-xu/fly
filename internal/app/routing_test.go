@@ -180,7 +180,7 @@ func TestRuleResourcesUpdateAndKeepBoundCacheWhenOffline(t *testing.T) {
 		w.Write([]byte(fmt.Sprintf("proxies:\n- {name: node, type: http, server: 127.0.0.1, port: 1}\nrule-providers:\n  example: {type: http, behavior: classical, url: '%s', interval: 86400}\nrules:\n- RULE-SET,example,DIRECT\n- MATCH,DIRECT\n", rules.URL)))
 	}))
 	defer source.Close()
-	cfg.SubscriptionURL = source.URL
+	cfg.AddSingle(source.URL, false)
 	if err := a.Refresh(); err != nil {
 		t.Fatal(err)
 	}

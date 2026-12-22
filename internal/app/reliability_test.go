@@ -23,7 +23,7 @@ func TestFailedReplacementKeepsWorkingSourceAndCache(t *testing.T) {
 	defer bad.Close()
 	dir := t.TempDir()
 	cfg := config.Default("")
-	cfg.SubscriptionURL = old.URL
+	cfg.AddSingle(old.URL, false)
 	if err := config.Save(dir, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestFailedReplacementKeepsWorkingSourceAndCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if persisted.SubscriptionURL != old.URL || a.SubscriptionURL() != old.URL || a.Nodes != 7 {
+	if persisted.Active().URL != old.URL || a.SubscriptionURL() != old.URL || a.Nodes != 7 {
 		t.Fatal("failed replacement changed active source")
 	}
 	if b, _, ok := sub.LoadSourceCache(dir, old.URL); !ok || string(b) != "old-cache" {
@@ -80,7 +80,7 @@ func TestImportOfflineRestartIsIsolated(t *testing.T) {
 	if err := b.ChangeSubscription(context.Background(), "", "", []byte("garbage")); err == nil {
 		t.Fatal("invalid import accepted")
 	}
-	if cached, _, ok := sub.LoadSourceCache(dir, "local-import"); !ok || string(cached) != string(body) {
+	if cached, _, ok := sub.LoadSourceCache(dir, a.Active().Source()); !ok || string(cached) != string(body) {
 		t.Fatal("accepted local import cache was lost")
 	}
 	// Close the test listener without relying on a real user's configuration.
@@ -124,7 +124,7 @@ func TestUserRulesSurviveRefreshAndInvalidSave(t *testing.T) {
 		w.Write([]byte("proxies:\n- {name: node, type: http, server: 127.0.0.1, port: 1}\nrules:\n- MATCH,DIRECT\n"))
 	}))
 	defer source.Close()
-	cfg.SubscriptionURL = source.URL
+	cfg.AddSingle(source.URL, false)
 	a := &App{Dir: dir, Cfg: cfg}
 	if err := a.Refresh(); err != nil {
 		t.Fatal(err)
@@ -182,7 +182,7 @@ func TestDiskSaveFailureRestoresLiveSourceAndItsCache(t *testing.T) {
 	defer next.Close()
 	dir := t.TempDir()
 	cfg := config.Default("")
-	cfg.SubscriptionURL = old.URL
+	cfg.AddSingle(old.URL, false)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +212,7 @@ func TestDiskSaveFailureRestoresLiveSourceAndItsCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if persisted.SubscriptionURL != old.URL || a.SubscriptionURL() != old.URL || pinned.Name() != "old-node" {
+	if persisted.Active().URL != old.URL || a.SubscriptionURL() != old.URL || pinned.Name() != "old-node" {
 		t.Fatal("failed persistence changed live or saved source")
 	}
 	if _, _, ok := sub.LoadSourceCache(dir, old.URL); !ok {

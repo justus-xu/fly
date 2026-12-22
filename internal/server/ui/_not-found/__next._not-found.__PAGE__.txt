@@ -1,26 +1,25 @@
 1:"$Sreact.fragment"
-2:"/_next/static/chunks/0umf92h1sb77c.js"
-3:I[39756,["$2"],"default"]
-4:I[37457,["$2"],"default"]
-b:I[97367,["$2"],"OutletBoundary"]
-c:"$Sreact.suspense"
-f:"ViewportBoundary"
-10:I[97367,["$2"],"$f"]
-11:"MetadataBoundary"
-12:I[97367,["$2"],"$11"]
-:HL["/_next/static/chunks/1u8-qlw5mj089.css","style"]
-6:X
-9:X
-9:C
-a:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[["$","main",null,{"className":"dashboard","children":[["$","h1",null,{"className":"text-xl font-semibold","children":"这个页面不存在"}],["$","p",null,{"className":"mt-3 text-muted-foreground","children":"请回到 fly 管理页面继续使用。"}],["$","a",null,{"href":"/","className":"mt-5 inline-block text-primary","children":"返回 fly"}]]}],null,["$","$Lb",null,{"children":["$","$c",null,{"name":"Next.MetadataOutlet","children":"$@d"}]}]]}],"p":"$@e","v":null,"s":"$6"}}]]
-7:[["children",{"s":"/_not-found","h":96,"d":{"r":["$","$1","c",{"children":[null,["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}]}]]}],"p":"$@8","v":"$9","s":"$6"},"c":"$Qa"}]]
-0:{"t":{"t":{"s":"","h":80,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/chunks/1u8-qlw5mj089.css","precedence":"next"}],["$","script","script-0",{"src":"/_next/static/chunks/0umf92h1sb77c.js","async":true}]],["$","html",null,{"lang":"zh-CN","children":["$","body",null,{"children":["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}],"notFound":[["$","main",null,{"className":"dashboard","children":[["$","h1",null,{"className":"text-xl font-semibold","children":"这个页面不存在"}],["$","p",null,{"className":"mt-3 text-muted-foreground","children":"请回到 fly 管理页面继续使用。"}],["$","a",null,{"href":"/","className":"mt-5 inline-block text-primary","children":"返回 fly"}]]}],[]]}]}]}]]}],"p":"$@5","v":null,"s":"$6"},"c":"$Q7"},"h":{"r":["$","$1","h",{"children":[["$","meta",null,{"name":"robots","content":"noindex"}],["$","$L10",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L12",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$c",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"fly · 本地代理服务器"}],["$","meta","1",{"name":"description","content":"配合 Proxy Switcher 使用的本地代理服务器"}]]}]}],null]}],null]}],"p":"$@13","v":null,"s":"$6"}},"a":"$@14","u":"$@15","b":"5d7a1fa4d7f499b9b15e"}
-d:null
-6:300
-15:true
-6:C
-14:0
-8:"$undefined"
-5:"$undefined"
+2:I[265,[],""]
+3:I[279,[],""]
+a:I[262,[],"OutletBoundary"]
+b:"$Sreact.suspense"
+e:"ViewportBoundary"
+f:I[262,[],"$e"]
+10:"MetadataBoundary"
+11:I[262,[],"$10"]
+12:I[280,[],"IconMark"]
+:HL["/_next/static/css/5d4d30dfdbbdc28a.css","style"]
+5:X
+8:X
+8:C
+9:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[["$","main",null,{"className":"dashboard","children":[["$","h1",null,{"className":"text-xl font-semibold","children":"这个页面不存在"}],["$","p",null,{"className":"mt-3 text-muted-foreground","children":"请回到 fly 管理页面继续使用。"}],["$","a",null,{"href":"/","className":"mt-5 inline-block text-primary","children":"返回 fly"}]]}],null,["$","$La",null,{"children":["$","$b",null,{"name":"Next.MetadataOutlet","children":"$@c"}]}]]}],"p":"$@d","v":null,"s":"$5"}}]]
+6:[["children",{"s":"_not-found","h":96,"d":{"r":["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","template":["$","$L3",null,{}]}]]}],"p":"$@7","v":"$8","s":"$5"},"c":"$Q9"}]]
+0:{"t":{"t":{"s":"","h":80,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/5d4d30dfdbbdc28a.css","precedence":"next"}]],["$","html",null,{"lang":"zh-CN","children":["$","body",null,{"children":["$","$L2",null,{"parallelRouterKey":"children","template":["$","$L3",null,{}],"notFound":[["$","main",null,{"className":"dashboard","children":[["$","h1",null,{"className":"text-xl font-semibold","children":"这个页面不存在"}],["$","p",null,{"className":"mt-3 text-muted-foreground","children":"请回到 fly 管理页面继续使用。"}],["$","a",null,{"href":"/","className":"mt-5 inline-block text-primary","children":"返回 fly"}]]}],[]]}]}]}]]}],"p":"$@4","v":null,"s":"$5"},"c":"$Q6"},"h":{"r":["$","$1","h",{"children":[["$","meta",null,{"name":"robots","content":"noindex"}],["$","$Lf",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L11",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$b",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"fly · 本地代理服务器"}],["$","meta","1",{"name":"description","content":"管理本机代理、订阅节点与分流规则"}],["$","link","2",{"rel":"icon","href":"/icon.svg?44ef6d196a373e8b","type":"image/svg+xml","sizes":"any"}],["$","$L12","3",{}]]}]}],null]}],null]}],"p":"$@13","v":null,"s":"$5"}},"u":"$@14","b":"f72448cb14acc17c410d"}
+c:null
+5:300
+14:true
+5:C
+7:"$undefined"
+4:"$undefined"
 13:"$undefined"
-e:"$undefined"
+d:"$undefined"

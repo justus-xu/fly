@@ -40,11 +40,37 @@ func (s *Server) handleStartChecks(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]any{"job": job})
 }
+
+// latencyTargets lists the nodes a latency check may run on: the members of fly's
+// selection that are nodes. fly's automatic group, DIRECT and the subscription's
+// own groups are left out.
+func latencyTargets() map[string]C.Proxy {
+	core.Runtime.RLock()
+	defer core.Runtime.RUnlock()
+	available := map[string]C.Proxy{}
+	entry := tunnel.Proxies()[core.GroupProxy]
+	if entry == nil {
+		return available
+	}
+	group, ok := entry.Adapter().(interface{ Proxies() []C.Proxy })
+	if !ok {
+		return available
+	}
+	for _, p := range group.Proxies() {
+		if _, isGroup := p.Adapter().(interface{ Now() string }); isGroup || p.Name() == core.GroupAuto || p.Name() == "DIRECT" {
+			continue
+		}
+		available[p.Name()] = p
+	}
+	return available
+}
+
 func (s *Server) startChecks(mode string, names []string) (*checks.Job, int, error) {
 	if s.updating.Load() || s.app.Starting() {
 		return nil, 409, fmt.Errorf("正在加载订阅，请稍后测试")
 	}
-	if !core.Ready(s.app.Cfg.MixedPort) {
+	port := s.app.ConfigSnapshot().MixedPort
+	if !core.Ready(port) {
 		return nil, 503, fmt.Errorf("本机代理尚未就绪，请先添加可用订阅")
 	}
 	if len(names) > 2000 {
@@ -57,18 +83,7 @@ func (s *Server) startChecks(mode string, names []string) (*checks.Job, int, err
 	route := "node"
 	switch mode {
 	case "latency":
-		core.Runtime.RLock()
-		available := map[string]C.Proxy{}
-		if group := tunnel.Proxies()[core.GroupProxy]; group != nil {
-			if g, ok := group.Adapter().(interface{ Proxies() []C.Proxy }); ok {
-				for _, p := range g.Proxies() {
-					if p.Name() != core.GroupAuto && p.Name() != "DIRECT" {
-						available[p.Name()] = p
-					}
-				}
-			}
-		}
-		core.Runtime.RUnlock()
+		available := latencyTargets()
 		if len(names) == 0 {
 			for name := range available {
 				names = append(names, name)
@@ -101,7 +116,7 @@ func (s *Server) startChecks(mode string, names []string) (*checks.Job, int, err
 		node = "按当前规则分流（可能直连或自动切换）"
 		tasks = append([]checks.Task{}, checks.Websites...)
 		probe = func(ctx context.Context, t checks.Task) checks.Result {
-			return checks.WebsiteProbe(ctx, t, checks.MixedClient(s.app.Cfg.MixedPort))
+			return checks.WebsiteProbe(ctx, t, checks.MixedClient(port))
 		}
 	default:
 		return nil, 400, fmt.Errorf("请选择延迟、当前节点网站或浏览器分流测试")

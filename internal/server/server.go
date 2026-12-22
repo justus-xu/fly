@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"io"
@@ -15,8 +16,10 @@ import (
 
 	"fly/internal/app"
 	"fly/internal/checks"
+	"fly/internal/config"
 	"fly/internal/core"
-	"fly/internal/sub"
+	"fly/internal/doctor"
+	"fly/internal/upgrade"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
 	C "github.com/metacubex/mihomo/constant"
@@ -27,22 +30,36 @@ import (
 var content embed.FS
 
 type Server struct {
-	app      *app.App
-	version  string
-	checks   *checks.Manager
-	http     *http.Server
-	updating atomic.Bool
-	updateEr atomic.Value // string
+	app          *app.App
+	version      string
+	checks       *checks.Manager
+	http         *http.Server
+	updating     atomic.Bool
+	updateEr     atomic.Value // string
+	examine      examiner
+	started      time.Time
+	checkVersion func(context.Context) (*upgrade.Status, error)
 }
 
 func New(a *app.App, version string) *Server {
-	s := &Server{app: a, version: version, checks: checks.New(8, 90*time.Second)}
+	s := &Server{app: a, version: version, checks: checks.New(8, 90*time.Second), examine: doctor.Run, started: time.Now(), checkVersion: (upgrade.Options{}).Check}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.handleStatic)
 	mux.HandleFunc("GET /api/info", s.handleInfo)
 	mux.HandleFunc("GET /api/subscription", s.handleGetSubscription)
 	mux.HandleFunc("POST /api/subscription", s.handleSetSubscription)
 	mux.HandleFunc("POST /api/update", s.handleUpdate)
+	mux.HandleFunc("GET /api/profiles", s.handleProfiles)
+	mux.HandleFunc("POST /api/profiles", s.handleAddProfile)
+	mux.HandleFunc("PUT /api/profiles/current", s.handleActivateProfile)
+	mux.HandleFunc("PATCH /api/profiles/{id}", s.handleUpdateProfile)
+	mux.HandleFunc("DELETE /api/profiles/{id}", s.handleRemoveProfile)
+	mux.HandleFunc("POST /api/profiles/{id}/update", s.handleRefreshProfile)
+	mux.HandleFunc("GET /api/connections", s.handleConnections)
+	mux.HandleFunc("DELETE /api/connections", s.handleCloseConnections)
+	mux.HandleFunc("DELETE /api/connections/{id}", s.handleCloseConnection)
+	mux.HandleFunc("GET /api/doctor", s.handleDoctor)
+	mux.HandleFunc("GET /api/version/check", s.handleVersionCheck)
 	mux.HandleFunc("GET /panel", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusSeeOther) })
 	mux.HandleFunc("GET /panel/", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusSeeOther) })
 	mux.HandleFunc("GET /api/proxies", s.handleProxies)
@@ -116,20 +133,37 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	info, nodes, skipped, lastErr := s.app.Snapshot()
+	cfg := s.app.ConfigSnapshot()
+	profile := cfg.Active()
 	current, auto := s.queryCurrent()
-	resp := map[string]any{"version": s.version, "proxy_port": s.app.Cfg.MixedPort, "admin_addr": s.app.Cfg.AdminAddr, "nodes": nodes, "skipped": skipped, "last_err": lastErr, "updating": s.updating.Load(), "ready": core.Ready(s.app.Cfg.MixedPort), "needs_subscription": !s.app.HasSubscription(), "starting": s.app.Starting(), "current": current, "auto_now": auto}
+	resp := map[string]any{"version": s.version, "commit": upgrade.Short(upgrade.Built().Revision), "proxy_port": cfg.MixedPort, "admin_addr": cfg.AdminAddr, "nodes": nodes, "skipped": skipped, "last_err": lastErr, "updating": s.updating.Load(), "ready": core.Ready(cfg.MixedPort), "needs_subscription": !s.app.HasSubscription(), "starting": s.app.Starting(), "current": current, "auto_now": auto}
 	imported, route := s.app.SourceStatus()
 	resp["imported"] = imported
 	resp["download_route"] = route
 	resp["generation"] = s.app.Generation()
+	resp["capabilities"] = []string{"profiles", "connections", "disconnect", "doctor", "version_check"}
+	resp["uptime_seconds"] = int64(time.Since(s.started).Seconds())
+	if stamp := upgrade.Built(); stamp.Time != "" {
+		resp["built_at"] = stamp.Time
+	}
+	if dir, err := upgrade.SourceDir(""); err == nil {
+		resp["source_dir"] = dir
+	}
+	if profile.ID != "" {
+		resp["profile"] = map[string]any{"id": profile.ID, "name": profile.Name, "host": profile.Host(), "imported": profile.Imported}
+	}
 	if nodes > 0 {
 		resp["node_health"] = s.nodeHealth()
 	}
+	// Programs other than browsers that used fly recently; reported, never stopped.
+	resp["other_clients"] = core.OtherClients()
 	if e, ok := s.updateEr.Load().(string); ok {
 		resp["update_err"] = e
 	}
 	if info != nil {
 		resp["subscription"] = map[string]any{"used": info.Used(), "total": info.Total, "expire": info.Expire, "fetched_at": info.FetchedAt.Unix()}
+		// What the configuration contributed beyond its nodes, and what fly left out.
+		resp["adopted"] = map[string]any{"dns": info.DNS, "groups": info.Groups, "ignored": append([]string{}, info.Ignored...)}
 	}
 	writeJSON(w, resp)
 }
@@ -175,31 +209,40 @@ func (s *Server) handleProxies(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSelect(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
+		// Group names one of the subscription's groups. Without it the choice is
+		// fly's own, which is what the page's node picker sets.
+		Group string `json:"group"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body) != nil {
 		http.Error(w, "节点无效", 400)
 		return
 	}
+	group := body.Group
+	if group == "" {
+		group = core.GroupProxy
+	}
 	core.Runtime.RLock()
 	defer core.Runtime.RUnlock()
-	p := tunnel.Proxies()[core.GroupProxy]
+	p := tunnel.Proxies()[group]
 	if p == nil {
 		http.Error(w, "代理正在启动", 503)
 		return
 	}
 	selector, ok := p.Adapter().(outboundgroup.SelectAble)
 	if !ok {
-		http.Error(w, "节点选择不可用", 503)
+		http.Error(w, "该分组不支持手动选择", 503)
 		return
 	}
 	if err := selector.Set(body.Name); err != nil {
-		http.Error(w, "节点不存在", 400)
+		http.Error(w, "该成员不在此分组里", 400)
 		return
 	}
-	if job := s.checks.Snapshot(s.app.Generation()); job != nil && job.Route == "browser" && !job.Done {
-		_ = s.checks.Cancel(job.ID, "所选节点已变更，请重新测试分流")
+	if group == core.GroupProxy {
+		if job := s.checks.Snapshot(s.app.Generation()); job != nil && job.Route == "browser" && !job.Done {
+			_ = s.checks.Cancel(job.ID, "所选节点已变更，请重新测试分流")
+		}
 	}
-	cachefile.Cache().SetSelected(core.GroupProxy, body.Name)
+	cachefile.Cache().SetSelected(group, body.Name)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 func (s *Server) handleRules(w http.ResponseWriter, r *http.Request) {
@@ -216,50 +259,38 @@ func (s *Server) handleRules(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"rules": rules, "providers": providers})
 }
 
+// handleGetSubscription keeps the single-subscription shape of earlier versions:
+// it describes the current profile.
 func (s *Server) handleGetSubscription(w http.ResponseWriter, r *http.Request) {
-	cfg := s.app.ConfigSnapshot()
-	writeJSON(w, map[string]any{"url": cfg.SubscriptionURL, "download_proxy": cfg.DownloadProxy, "imported": cfg.Imported})
+	p := s.app.ConfigSnapshot().Active()
+	writeJSON(w, map[string]any{"url": p.URL, "download_proxy": p.DownloadProxy, "imported": p.Imported, "id": p.ID, "name": p.Name})
 }
+
+// handleSetSubscription is the alias earlier pages used: the current profile is
+// replaced, keeping its name and options.
 func (s *Server) handleSetSubscription(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		URL           string  `json:"url"`
-		DownloadProxy string  `json:"download_proxy"`
-		Content       *string `json:"content"`
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 2*sub.MaxBody+65536)
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, "输入无效或文件超过 8 MiB", 400)
+	body, ok := decodeProfile(w, r)
+	if !ok {
 		return
 	}
-	if s.app.Starting() {
-		http.Error(w, "正在启动，请稍后保存", 409)
-		return
-	}
-	if !s.updating.CompareAndSwap(false, true) {
-		http.Error(w, "订阅正在更新，请稍后保存", 409)
+	if !s.begin(w) {
 		return
 	}
 	defer s.updating.Store(false)
-	_ = s.checks.Cancel("", "正在替换订阅，请完成后重新测试")
-	s.updateEr.Store("")
-	var content []byte
-	if body.Content != nil {
-		content = []byte(*body.Content)
-	}
+	_, content := body.apply(config.Profile{})
 	if err := s.app.ChangeSubscription(r.Context(), body.URL, body.DownloadProxy, content); err != nil {
-		safe := sub.Redact(err.Error())
-		s.updateEr.Store(safe)
-		status := 400
-		if strings.Contains(safe, "保存") || strings.Contains(safe, "磁盘") {
-			status = 500
-		}
-		http.Error(w, safe, status)
+		s.profileError(w, err)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "message": "订阅已验证并启用"})
 }
 
 func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
+	s.startRefresh(w)
+}
+
+// startRefresh reloads the running profile in the background; the page polls /api/info.
+func (s *Server) startRefresh(w http.ResponseWriter) {
 	if !s.app.HasSubscription() {
 		http.Error(w, "请先在管理网页填写订阅地址", 400)
 		return

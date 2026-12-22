@@ -1,6 +1,8 @@
 /fly
+/fly.new
 .DS_Store
 .gstack/
+.zcode/
 /web/node_modules/
 /web/.next/
 /web/out/
