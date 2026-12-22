@@ -193,10 +193,11 @@ func (o Options) Run(ctx context.Context, st *Status) (installed string, err err
 		return "", errors.New("源码目录有未提交的改动；请先提交或暂存（git stash）。开发中的版本请用 make install")
 	}
 	if st.Behind > 0 {
+		before := st.Head
 		if _, err = git(ctx, st.Dir, "merge", "--ff-only", "--quiet", st.Upstream); err != nil {
 			return "", fmt.Errorf("无法快进到上游，本地与上游可能已分叉；请手动处理后 make install：%w", err)
 		}
-		o.log("代码已更新：%s → %s（%d 个提交）", Short(st.Built.Revision), Short(st.UpstreamRef), st.Behind)
+		o.log("代码已更新：%s → %s（%d 个提交）", Short(before), Short(st.UpstreamRef), st.Behind)
 		st.Head, st.Ahead, st.Behind = st.UpstreamRef, 0, 0
 	}
 	out := filepath.Join(st.Dir, "fly.new")
