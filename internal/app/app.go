@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	"gopkg.in/yaml.v3"
 
 	"fly/internal/config"
 	"fly/internal/core"
@@ -38,6 +37,8 @@ type App struct {
 	profileErr        map[string]string    // 最近一次后台刷新失败的订阅，按 id
 	profileInfo       map[string]*sub.Info // 各订阅最近一次接受的内容记录
 	lastAttempt       map[string]time.Time // 非当前订阅最近一次后台刷新的时间
+	proxies           []map[string]any     // 当前配置保留的节点
+	routing           core.Routing         // 当前配置采用的规则、分组与解析设置
 }
 
 func (a *App) SetStarting(b bool) {
@@ -169,34 +170,20 @@ func (a *App) prepare(body []byte, info *sub.Info) error {
 }
 
 func parseBody(body []byte) (proxies []map[string]any, rules core.Routing, skipped int, err error) {
-	links, yamlProxies, yamlRules := sub.BodyToLinks(body)
-	if yamlProxies != nil {
-		proxies = sub.FilterProxies(yamlProxies)
-		skipped = len(yamlProxies) - len(proxies)
-		if len(yamlRules) > 0 {
-			for i, line := range yamlRules {
-				parts := strings.Split(line, ",")
-				valid := len(parts) >= 3 || len(parts) == 2 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH")
-				if !valid {
-					return nil, core.Routing{}, 0, fmt.Errorf("订阅第 %d 条分流规则格式不完整，请修正规则源", i+1)
-				}
-			}
-			rules.Rules = sub.RewriteRules(yamlRules, core.GroupProxy)
-			var source struct {
-				Providers map[string]map[string]any `yaml:"rule-providers"`
-				SubRules  map[string][]string       `yaml:"sub-rules"`
-			}
-			if err = yaml.Unmarshal(body, &source); err != nil {
-				return
-			}
-			rules.Providers = source.Providers
-			rules.SubRules = source.SubRules
-			for name, list := range rules.SubRules {
-				rules.SubRules[name] = sub.RewriteSubRules(list, core.GroupProxy)
-			}
-		}
-	} else {
+	parsed, err := sub.ParseSubscription(body)
+	if err != nil {
+		return nil, core.Routing{}, 0, err
+	}
+	if parsed == nil {
+		// Not a configuration: a list of sharing links, plain or base64 encoded.
+		links, _, _ := sub.BodyToLinks(body)
 		proxies, skipped = sub.ParseLinks(links)
+	} else {
+		proxies = sub.FilterProxies(parsed.Proxies)
+		skipped = len(parsed.Proxies) - len(proxies)
+		if rules, err = adoptRouting(parsed, proxies); err != nil {
+			return nil, core.Routing{}, 0, err
+		}
 	}
 	if len(proxies) > 2000 {
 		return nil, core.Routing{}, 0, fmt.Errorf("最多支持 2000 个节点，请精简订阅")
@@ -205,6 +192,64 @@ func parseBody(body []byte) (proxies []map[string]any, rules core.Routing, skipp
 		return nil, core.Routing{}, 0, fmt.Errorf("没有受支持的有效节点：请使用含 proxies 的 Clash/Mihomo YAML，或 SS/VLESS/VMess/Trojan/Hysteria2 分享链接列表；不要填写服务商登录页")
 	}
 	return proxies, rules, skipped, nil
+}
+
+// adoptRouting takes the rules, groups and resolution settings of a configuration.
+// A rule keeps its target when it names a kept node, a built-in policy or one of
+// the subscription's groups; anything else goes to fly's own selection.
+func adoptRouting(parsed *sub.Subscription, proxies []map[string]any) (core.Routing, error) {
+	names := make([]string, 0, len(proxies))
+	nodes := map[string]bool{}
+	for _, p := range proxies {
+		name := p["name"].(string)
+		names = append(names, name)
+		nodes[name] = true
+	}
+	groups, err := sub.ResolveGroups(parsed.Groups, names, []string{core.GroupProxy, core.GroupAuto}, parsed.Rules)
+	if err != nil {
+		return core.Routing{}, err
+	}
+	resolve := func(target string) (string, bool) { return groups.Target(target, nodes) }
+	routing := core.Routing{
+		Rules:     sub.AdoptRules(parsed.Rules, resolve, core.GroupProxy, true),
+		Providers: parsed.Providers,
+		Groups:    groups.List,
+		Report:    core.Report{Ignored: parsed.Ignored, Groups: len(groups.List)},
+	}
+	if groups.Selectable {
+		routing.Hook = groups.Main
+	}
+	for name, list := range parsed.SubRules {
+		for i, line := range list {
+			if !completeRule(line) {
+				return core.Routing{}, fmt.Errorf("订阅子规则 %s 第 %d 条格式不完整，请修正规则源", name, i+1)
+			}
+		}
+		if routing.SubRules == nil {
+			routing.SubRules = map[string][]string{}
+		}
+		routing.SubRules[name] = sub.AdoptRules(list, resolve, core.GroupProxy, false)
+	}
+	for i, line := range parsed.Rules {
+		if !completeRule(line) {
+			return core.Routing{}, fmt.Errorf("订阅第 %d 条分流规则格式不完整，请修正规则源", i+1)
+		}
+	}
+	// A server routed through a proxy may only name one the configuration kept.
+	dns, notes := sub.SanitizeDNS(parsed.DNS, func(name string) bool {
+		_, ok := resolve(name)
+		return ok
+	})
+	routing.DNS, routing.Hosts = dns, parsed.Hosts
+	routing.Report.Ignored = append(routing.Report.Ignored, notes...)
+	sort.Strings(routing.Report.Ignored)
+	return routing, nil
+}
+
+// completeRule reports whether a rule line carries a target.
+func completeRule(line string) bool {
+	parts := strings.Split(line, ",")
+	return len(parts) >= 3 || len(parts) == 2 && strings.EqualFold(strings.TrimSpace(parts[0]), "MATCH")
 }
 
 func (a *App) loadFromCache() error {
@@ -234,27 +279,34 @@ func (a *App) loadFromCache() error {
 }
 
 func (a *App) applyResult(proxies []map[string]any, rules core.Routing, skipped int, info *sub.Info) error {
-	overrides, err := config.LoadRules(a.Dir)
-	if err != nil {
-		return err
-	}
-	cfgBytes, err := core.BuildConfig(proxies, rules, core.Options{
-		UserRules: config.RuleLines(overrides, core.GroupProxy),
-		MixedPort: a.Cfg.MixedPort,
-	})
+	cfgBytes, err := a.buildConfig(proxies, rules)
 	if err != nil {
 		return err
 	}
 	if info != nil {
 		info.Nodes, info.Skipped = len(proxies), skipped
+		info.Ignored, info.Groups, info.DNS = rules.Report.Ignored, rules.Report.Groups, rules.DNS != nil
 	}
 	a.mu.Lock()
 	a.Info = info
 	a.Nodes = len(proxies)
 	a.Skipped = skipped
 	a.cfgBytes = cfgBytes
+	a.proxies, a.routing = proxies, rules
 	a.mu.Unlock()
 	return nil
+}
+
+// buildConfig renders the running configuration for a set of nodes and routing.
+func (a *App) buildConfig(proxies []map[string]any, routing core.Routing) ([]byte, error) {
+	overrides, err := config.LoadRules(a.Dir)
+	if err != nil {
+		return nil, err
+	}
+	return core.BuildConfig(proxies, routing, core.Options{
+		UserRules: config.RuleLines(overrides, core.GroupProxy),
+		MixedPort: a.Cfg.MixedPort,
+	})
 }
 
 // StartCore activates a prepared candidate. Persistence belongs to the transaction below.
@@ -274,11 +326,54 @@ func (a *App) StartCore() error {
 	}
 	a.mu.Lock()
 	data = a.cfgBytes // preparation binds immutable rule snapshot paths.
+	routing := a.routing
 	a.mu.Unlock()
-	if err := core.Start(data); err != nil {
+	err := core.Start(data)
+	if err != nil && (routing.DNS != nil || routing.Hosts != nil) {
+		// The subscription's resolution settings do not load in this core. The nodes
+		// stay usable without them, and the console keeps saying they were left out.
+		if plain, buildErr := a.withoutResolution(routing); buildErr == nil {
+			if retryErr := core.Start(plain); retryErr == nil {
+				a.mu.Lock()
+				a.cfgBytes = plain
+				a.mu.Unlock()
+				a.setLastErr("订阅的 DNS / hosts 配置无法启用，已忽略：" + sub.Redact(err.Error()))
+				return nil
+			}
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("订阅内核配置无效：%s", sub.Redact(err.Error()))
 	}
 	return nil
+}
+
+// withoutResolution renders the current configuration without its DNS and hosts
+// blocks, keeping the rule snapshot paths preparation already bound.
+func (a *App) withoutResolution(routing core.Routing) ([]byte, error) {
+	a.mu.Lock()
+	proxies, info := a.proxies, a.Info
+	a.mu.Unlock()
+	plain := routing
+	plain.DNS, plain.Hosts = nil, nil
+	plain.Report.Ignored = append(append([]string{}, routing.Report.Ignored...), "dns", "hosts")
+	sort.Strings(plain.Report.Ignored)
+	data, err := a.buildConfig(proxies, plain)
+	if err != nil {
+		return nil, err
+	}
+	data, err = bindRuleSnapshots(data, info)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	a.routing = plain
+	if a.Info != nil {
+		a.Info.DNS = false
+		a.Info.Ignored = plain.Report.Ignored
+	}
+	a.mu.Unlock()
+	return data, nil
 }
 
 // Refresh never replaces a working runtime with a failed download or unrelated cache.
@@ -335,6 +430,7 @@ func (a *App) adopt(candidate *App) {
 	a.Info, a.Nodes, a.Skipped, a.LastErr, a.cfgBytes, a.cacheBody = candidate.Info, candidate.Nodes, candidate.Skipped, candidate.LastErr, candidate.cfgBytes, candidate.cacheBody
 	a.Cfg = candidate.Cfg
 	a.DownloadRoute = candidate.DownloadRoute
+	a.proxies, a.routing = candidate.proxies, candidate.routing
 	a.generation++
 	if candidate.Cfg != nil {
 		a.rememberLocked(candidate.Cfg.Current, candidate.Info)

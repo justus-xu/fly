@@ -130,8 +130,8 @@ fly 保存多份订阅（下文称 profile），同一时间只有一份在使�
 | 接口 | 作用 |
 |---|---|
 | `GET /api/info` | 运行状态，见下表 |
-| `GET /api/proxies` | 节点与分组的简化视图：类型、延迟记录、分组当前选中项和成员 |
-| `PUT /api/select` | 手动选择节点 `{"name":"日本 04"}` |
+| `GET /api/proxies` | 节点与分组的简化视图：类型、延迟记录、分组当前选中项和成员。订阅自带的分组也在其中，`type` 为 `Selector` / `URLTest` / `Fallback` 等；`🚀 Proxy` 的 `all` 只有节点 |
+| `PUT /api/select` | 手动选择节点 `{"name":"日本 04"}`。带 `"group":"奈飞"` 时改的是订阅自己的某个分组（`/api/proxies` 里类型为 `Selector` / `URLTest` / `Fallback` 的条目），不影响 fly 的当前选择 |
 | `POST /api/test` | 旧接口：同步测延迟，最多 20 秒，只返回已完成的结果 |
 | `GET/POST/DELETE /api/checks` | 查询、启动、取消一次测速 / 测网站 / 浏览器分流测试 |
 | `GET /api/rules` | 生效中的顶层规则和规则集条数 |
@@ -150,6 +150,7 @@ fly 保存多份订阅（下文称 profile），同一时间只有一份在使�
 | `nodes` / `skipped` | 当前订阅的节点数 / 跳过数 |
 | `current` / `auto_now` | 手动选中的节点 / 自动选择当前的节点 |
 | `profile` | 正在使用的订阅 `{id, name, host, imported}`；没有订阅时缺省 |
+| `adopted` | 订阅配置里被采用的内容：`dns`（是否采用了订阅的 DNS）、`groups`（采用的订阅分组数）、`ignored`（没有生效的订阅设置，例如 `tun`、`mixed-port`、`allow-lan`；没有则为空数组） |
 | `subscription` | 当前订阅的流量与到期 `{used, total, expire, fetched_at}` |
 | `proxy_port` / `admin_addr` | 代理端口 / 管理页地址 |
 | `generation` | 配置代数，每次替换配置加一，用来丢弃过期的测试结果 |

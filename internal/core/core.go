@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"fly/internal/assets"
+	"fly/internal/sub"
 )
 
 const (
@@ -43,6 +44,25 @@ type Routing struct {
 	Rules     []string
 	Providers map[string]map[string]any
 	SubRules  map[string][]string
+	// Groups are the proxy-groups of the subscription, already adapted. Hook names
+	// the one that gets GroupProxy as its first member, so the choice made in fly is
+	// what the subscription's own rules send traffic through. No group of the
+	// subscription is a member of GroupProxy: that would close a loop as soon as
+	// another group refers to the hooked one.
+	Groups []map[string]any
+	Hook   string
+	// DNS and Hosts are adopted resolution blocks. They stay YAML nodes because
+	// the order of their mappings carries matching precedence.
+	DNS   *yaml.Node
+	Hosts *yaml.Node
+	// Report says what the subscription contributed; it never reaches the core.
+	Report Report
+}
+
+// Report is what a subscription contributed beyond its nodes.
+type Report struct {
+	Ignored []string // settings fly left out
+	Groups  int      // proxy-groups adopted
 }
 
 // BuildConfig 生成完整的 mihomo 配置，订阅无规则时使用内置分流。
@@ -64,6 +84,31 @@ func BuildConfig(proxies []map[string]any, routing Routing, opt Options) ([]byte
 	for _, p := range proxies {
 		names = append(names, p["name"].(string))
 	}
+	own, err := adaptGroups(routing, names)
+	if err != nil {
+		return nil, err
+	}
+	// GroupProxy lists nodes only. A subscription's groups sit below it (the hooked
+	// one starts with GroupProxy), so listing them here too would close a loop
+	// whenever one of them refers back to the hooked group.
+	groups := append([]map[string]any{
+		{
+			"name":    GroupProxy,
+			"type":    "select",
+			"proxies": append([]string{GroupAuto, "DIRECT"}, names...),
+		},
+		{
+			"name":            GroupAuto,
+			"type":            "url-test",
+			"url":             "https://www.gstatic.com/generate_204",
+			"interval":        300,
+			"timeout":         5000,
+			"expected-status": "204",
+			"lazy":            false,
+			"tolerance":       50,
+			"proxies":         names,
+		},
+	}, own...)
 	cfg := map[string]any{
 		"mixed-port":     opt.MixedPort,
 		"allow-lan":      false,
@@ -74,25 +119,8 @@ func BuildConfig(proxies []map[string]any, routing Routing, opt Options) ([]byte
 		"tcp-concurrent": true,
 		"profile":        map[string]any{"store-selected": true},
 		"proxies":        proxies,
-		"proxy-groups": []map[string]any{
-			{
-				"name":    GroupProxy,
-				"type":    "select",
-				"proxies": append([]string{GroupAuto, "DIRECT"}, names...),
-			},
-			{
-				"name":            GroupAuto,
-				"type":            "url-test",
-				"url":             "https://www.gstatic.com/generate_204",
-				"interval":        300,
-				"timeout":         5000,
-				"expected-status": "204",
-				"lazy":            false,
-				"tolerance":       50,
-				"proxies":         names,
-			},
-		},
-		"rules": rules,
+		"proxy-groups":   groups,
+		"rules":          rules,
 	}
 	if len(routing.Providers) > 0 {
 		providers := map[string]map[string]any{}
@@ -122,7 +150,58 @@ func BuildConfig(proxies []map[string]any, routing Routing, opt Options) ([]byte
 	if len(routing.SubRules) > 0 {
 		cfg["sub-rules"] = routing.SubRules
 	}
-	return yaml.Marshal(cfg)
+	base, err := yaml.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return sub.SpliceResolution(base, routing.DNS, routing.Hosts)
+}
+
+// adaptGroups copies the subscription's groups with every member accounted for: a
+// kept node, a built-in policy or another of the groups. The hooked group lists
+// GroupProxy first, so it follows the choice made in fly.
+func adaptGroups(routing Routing, nodes []string) ([]map[string]any, error) {
+	if len(routing.Groups) == 0 {
+		return nil, nil
+	}
+	known := map[string]bool{"DIRECT": true, "REJECT": true, "REJECT-DROP": true, "PASS": true}
+	for _, name := range nodes {
+		known[name] = true
+	}
+	for _, group := range routing.Groups {
+		if name, _ := group["name"].(string); name != "" {
+			known[name] = true
+		}
+	}
+	out := make([]map[string]any, 0, len(routing.Groups))
+	for _, group := range routing.Groups {
+		name, _ := group["name"].(string)
+		kind, _ := group["type"].(string)
+		if name == "" || kind == "" {
+			return nil, fmt.Errorf("订阅的代理分组缺少名称或类型")
+		}
+		adapted := map[string]any{}
+		for k, v := range group {
+			adapted[k] = v
+		}
+		var members []any
+		if name == routing.Hook {
+			members = append(members, GroupProxy)
+		}
+		if listed, ok := group["proxies"].([]any); ok {
+			for _, member := range listed {
+				if text, ok := member.(string); ok && text != GroupProxy && known[text] {
+					members = append(members, text)
+				}
+			}
+		}
+		if len(members) == 0 {
+			return nil, fmt.Errorf("订阅的代理分组「%s」没有可用成员", name)
+		}
+		adapted["proxies"] = members
+		out = append(out, adapted)
+	}
+	return out, nil
 }
 
 // Start 启动或热重载内核，不开启独立控制端口。

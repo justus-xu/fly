@@ -396,8 +396,9 @@ func TestUpdateProfileVerifiesNewAddressBeforeSaving(t *testing.T) {
 	if runningNode(t) != "next" || mustLoad(t, a).Active().URL != second.URL {
 		t.Fatal("verified address not activated")
 	}
-	if _, _, ok := sub.LoadSourceCache(a.Dir, first.URL); ok {
-		t.Fatal("stale address kept its cache")
+	// The replaced address keeps its own record; nothing of it is read for the new one.
+	if _, _, ok := sub.LoadSourceCache(a.Dir, first.URL); !ok {
+		t.Fatal("replaced address lost its cache")
 	}
 	if _, _, ok := sub.LoadSourceCache(a.Dir, second.URL); !ok {
 		t.Fatal("new address has no cache")
@@ -467,8 +468,8 @@ func TestReimportReplacesLocalContentAndRemoteProfile(t *testing.T) {
 	if _, _, ok := sub.LoadSourceCache(a.Dir, active.Source()); !ok {
 		t.Fatal("pasted content not kept")
 	}
-	if _, _, ok := sub.LoadSourceCache(a.Dir, first.URL); ok {
-		t.Fatal("address replaced by an import kept its cache")
+	if _, _, ok := sub.LoadSourceCache(a.Dir, first.URL); !ok {
+		t.Fatal("replaced address lost its cache")
 	}
 	if _, err := a.UpdateProfile(context.Background(), p.ID, config.Profile{Name: "One", RefreshHours: 24}, []byte("garbage")); err == nil {
 		t.Fatal("invalid pasted content accepted")

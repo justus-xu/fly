@@ -39,6 +39,10 @@ type Info struct {
 	RefreshHint int               `json:"refresh_hint,omitempty"` // profile-update-interval, hours
 	Nodes       int               `json:"nodes,omitempty"`
 	Skipped     int               `json:"skipped,omitempty"`
+	// What the configuration contributed beyond its nodes.
+	Ignored []string `json:"ignored,omitempty"` // settings fly left out
+	Groups  int      `json:"groups,omitempty"`  // proxy-groups adopted
+	DNS     bool     `json:"dns,omitempty"`     // resolution settings adopted
 }
 
 func (i *Info) Used() int64 { return i.Upload + i.Download }
@@ -336,56 +340,19 @@ var builtinPolicies = map[string]bool{
 	"PASS": true, "PASS-RULE": true, "COMPATIBLE": true,
 }
 
-// RewriteRules 采用订阅自带规则：把指向订阅分组的目标改写为主选择组，
-// 保留 RULE-SET/SUB-RULE，并保证以 MATCH 结尾。
+// RewriteRules 采用订阅自带规则：指向订阅分组的目标改写为主选择组，
+// 保留 RULE-SET/SUB-RULE，并保证以 MATCH 结尾。只有内置策略被原样保留。
 func RewriteRules(rules []string, target string) []string {
-	return rewriteRules(rules, target, true)
+	return AdoptRules(rules, policiesOnly, target, true)
 }
 
 func RewriteSubRules(rules []string, target string) []string {
-	return rewriteRules(rules, target, false)
+	return AdoptRules(rules, policiesOnly, target, false)
 }
 
-func rewriteRules(rules []string, target string, catchAll bool) []string {
-	out := make([]string, 0, len(rules)+1)
-	hasMatch := false
-	for _, r := range rules {
-		parts := strings.Split(strings.TrimSpace(r), ",")
-		for i := range parts {
-			parts[i] = strings.TrimSpace(parts[i])
-		}
-		if len(parts) == 0 || parts[0] == "" {
-			continue
-		}
-		typ := strings.ToUpper(strings.TrimSpace(parts[0]))
-		switch typ {
-		case "SUB-RULE":
-			out = append(out, strings.Join(parts, ","))
-			continue
-		case "MATCH":
-			if len(parts) == 2 && !builtinPolicies[parts[1]] {
-				parts[1] = target
-			}
-			out = append(out, strings.Join(parts, ","))
-			hasMatch = true
-			continue
-		}
-		if len(parts) < 3 {
-			continue
-		}
-		last := len(parts) - 1
-		for last > 0 && (parts[last] == "no-resolve" || parts[last] == "src") {
-			last--
-		}
-		if last > 0 && !builtinPolicies[parts[last]] {
-			parts[last] = target
-		}
-		out = append(out, strings.Join(parts, ","))
-	}
-	if catchAll && !hasMatch {
-		out = append(out, "MATCH,"+target)
-	}
-	return out
+// policiesOnly accepts the built-in policies and nothing else.
+func policiesOnly(name string) (string, bool) {
+	return name, builtinPolicies[name]
 }
 
 func min(a, b int) int {

@@ -263,7 +263,7 @@ func (a *App) commit(ctx context.Context, next *config.Config, freshID string, i
 		return nil
 	}
 	if freshID != "" && freshID != target.ID {
-		return a.storeInactive(ctx, &old, next, freshID)
+		return a.storeInactive(ctx, next, freshID)
 	}
 	if freshID == "" && imported == nil && target.ID == old.Current {
 		// Only metadata changed; the runtime stays exactly as it is.
@@ -326,8 +326,9 @@ func (a *App) commit(ctx context.Context, next *config.Config, freshID string, i
 		return rollback("新订阅缓存保存失败，原配置已保留，请检查磁盘空间/权限")
 	}
 	next.Touch(target.ID, time.Now())
-	// Each source has its own atomically written cache. Persisting the list last keeps
-	// either configuration recoverable even if the process stops here.
+	// Each source has its own atomically written cache and keeps it after its address
+	// is replaced, so nothing is ever read across sources. Persisting the list last
+	// keeps either configuration recoverable even if the process stops here.
 	if err = config.Save(a.Dir, next); err != nil {
 		var restoreErr error
 		if previousOK {
@@ -342,13 +343,12 @@ func (a *App) commit(ctx context.Context, next *config.Config, freshID string, i
 	}
 	a.adopt(candidate)
 	a.setProfileErr(target.ID, "")
-	a.dropStaleSource(&old, next, target.ID)
 	return nil
 }
 
 // storeInactive fetches the content of a profile that is not running, keeps it as
 // that profile's cached copy and saves the list. The core is never touched.
-func (a *App) storeInactive(ctx context.Context, old, next *config.Config, id string) error {
+func (a *App) storeInactive(ctx context.Context, next *config.Config, id string) error {
 	p, _, _ := next.Find(id)
 	if err := a.store(ctx, next, p); err != nil {
 		return err
@@ -358,7 +358,6 @@ func (a *App) storeInactive(ctx context.Context, old, next *config.Config, id st
 	}
 	a.setProfileErr(id, "")
 	a.setConfig(next)
-	a.dropStaleSource(old, next, id)
 	return nil
 }
 
@@ -475,16 +474,6 @@ func usesSource(c *config.Config, source, exceptID string) bool {
 		}
 	}
 	return false
-}
-
-// dropStaleSource removes the cached copy of an address the profile no longer uses.
-func (a *App) dropStaleSource(old, next *config.Config, id string) {
-	previous, _, ok := old.Find(id)
-	current, _, exists := next.Find(id)
-	if !ok || !exists || previous.SameSource(current) || usesSource(next, previous.Source(), id) {
-		return
-	}
-	_ = sub.RemoveSourceCache(a.Dir, previous.Source())
 }
 
 func (a *App) setConfig(cfg *config.Config) {

@@ -126,7 +126,7 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	cfg := s.app.ConfigSnapshot()
 	profile := cfg.Active()
 	current, auto := s.queryCurrent()
-	resp := map[string]any{"version": s.version, "commit": upgrade.Short(upgrade.Built().Revision), "proxy_port": cfg.MixedPort, "admin_addr": cfg.AdminAddr, "nodes": nodes, "skipped": skipped, "last_err": lastErr, "updating": s.updating.Load(), "ready": core.Ready(s.app.Cfg.MixedPort), "needs_subscription": !s.app.HasSubscription(), "starting": s.app.Starting(), "current": current, "auto_now": auto}
+	resp := map[string]any{"version": s.version, "commit": upgrade.Short(upgrade.Built().Revision), "proxy_port": cfg.MixedPort, "admin_addr": cfg.AdminAddr, "nodes": nodes, "skipped": skipped, "last_err": lastErr, "updating": s.updating.Load(), "ready": core.Ready(cfg.MixedPort), "needs_subscription": !s.app.HasSubscription(), "starting": s.app.Starting(), "current": current, "auto_now": auto}
 	imported, route := s.app.SourceStatus()
 	resp["imported"] = imported
 	resp["download_route"] = route
@@ -142,6 +142,8 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	if info != nil {
 		resp["subscription"] = map[string]any{"used": info.Used(), "total": info.Total, "expire": info.Expire, "fetched_at": info.FetchedAt.Unix()}
+		// What the configuration contributed beyond its nodes, and what fly left out.
+		resp["adopted"] = map[string]any{"dns": info.DNS, "groups": info.Groups, "ignored": append([]string{}, info.Ignored...)}
 	}
 	writeJSON(w, resp)
 }
@@ -187,31 +189,40 @@ func (s *Server) handleProxies(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSelect(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
+		// Group names one of the subscription's groups. Without it the choice is
+		// fly's own, which is what the page's node picker sets.
+		Group string `json:"group"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body) != nil {
 		http.Error(w, "节点无效", 400)
 		return
 	}
+	group := body.Group
+	if group == "" {
+		group = core.GroupProxy
+	}
 	core.Runtime.RLock()
 	defer core.Runtime.RUnlock()
-	p := tunnel.Proxies()[core.GroupProxy]
+	p := tunnel.Proxies()[group]
 	if p == nil {
 		http.Error(w, "代理正在启动", 503)
 		return
 	}
 	selector, ok := p.Adapter().(outboundgroup.SelectAble)
 	if !ok {
-		http.Error(w, "节点选择不可用", 503)
+		http.Error(w, "该分组不支持手动选择", 503)
 		return
 	}
 	if err := selector.Set(body.Name); err != nil {
-		http.Error(w, "节点不存在", 400)
+		http.Error(w, "该成员不在此分组里", 400)
 		return
 	}
-	if job := s.checks.Snapshot(s.app.Generation()); job != nil && job.Route == "browser" && !job.Done {
-		_ = s.checks.Cancel(job.ID, "所选节点已变更，请重新测试分流")
+	if group == core.GroupProxy {
+		if job := s.checks.Snapshot(s.app.Generation()); job != nil && job.Route == "browser" && !job.Done {
+			_ = s.checks.Cancel(job.ID, "所选节点已变更，请重新测试分流")
+		}
 	}
-	cachefile.Cache().SetSelected(core.GroupProxy, body.Name)
+	cachefile.Cache().SetSelected(group, body.Name)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 func (s *Server) handleRules(w http.ResponseWriter, r *http.Request) {
