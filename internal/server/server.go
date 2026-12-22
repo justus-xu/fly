@@ -17,6 +17,7 @@ import (
 	"fly/internal/checks"
 	"fly/internal/core"
 	"fly/internal/sub"
+	"fly/internal/upgrade"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
 	C "github.com/metacubex/mihomo/constant"
@@ -117,7 +118,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	info, nodes, skipped, lastErr := s.app.Snapshot()
 	current, auto := s.queryCurrent()
-	resp := map[string]any{"version": s.version, "proxy_port": s.app.Cfg.MixedPort, "admin_addr": s.app.Cfg.AdminAddr, "nodes": nodes, "skipped": skipped, "last_err": lastErr, "updating": s.updating.Load(), "ready": core.Ready(s.app.Cfg.MixedPort), "needs_subscription": !s.app.HasSubscription(), "starting": s.app.Starting(), "current": current, "auto_now": auto}
+	resp := map[string]any{"version": s.version, "commit": upgrade.Short(upgrade.Built().Revision), "proxy_port": s.app.Cfg.MixedPort, "admin_addr": s.app.Cfg.AdminAddr, "nodes": nodes, "skipped": skipped, "last_err": lastErr, "updating": s.updating.Load(), "ready": core.Ready(s.app.Cfg.MixedPort), "needs_subscription": !s.app.HasSubscription(), "starting": s.app.Starting(), "current": current, "auto_now": auto}
 	imported, route := s.app.SourceStatus()
 	resp["imported"] = imported
 	resp["download_route"] = route

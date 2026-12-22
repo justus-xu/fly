@@ -23,6 +23,7 @@ import (
 	"fly/internal/daemon"
 	"fly/internal/server"
 	"fly/internal/sub"
+	"fly/internal/upgrade"
 )
 
 const version = "0.1.0"
@@ -56,8 +57,10 @@ func main() {
 		cmdUpdate()
 	case "init":
 		cmdInit()
+	case "upgrade":
+		cmdUpgrade()
 	case "version", "-v", "--version":
-		fmt.Println("fly", version)
+		cmdVersion()
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -81,8 +84,64 @@ func usage() {
   fly status     运行状态与当前节点
   fly ui         打开控制台页面
   fly update     立即刷新订阅并热重载
+  fly upgrade    把 fly 升级到仓库最新版（--check 只检查；需要源码目录和 Go）
   fly init       查看/修改配置（--url <订阅地址> --port <代理端口> --admin <本机管理地址>）
 `)
+}
+
+func cmdVersion() {
+	stamp := upgrade.Built()
+	fmt.Printf("fly %s（%s）\n", version, stamp.String())
+}
+
+// cmdUpgrade completes an update with one command: fetch, fast-forward, build, install, restart.
+func cmdUpgrade() {
+	fs := flag.NewFlagSet("upgrade", flag.ExitOnError)
+	checkOnly := fs.Bool("check", false, "只检查是否有新版本，不改动任何文件")
+	dir := fs.String("dir", "", "源码目录（默认使用构建本程序时的目录）")
+	_ = fs.Parse(os.Args[2:])
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	options := upgrade.Options{Dir: *dir, Log: func(format string, args ...any) { fmt.Printf(format+"\n", args...) }}
+	status, err := options.Check(ctx)
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Printf("源码目录 %s（%s ← %s）\n", status.Dir, status.Branch, status.Upstream)
+	switch {
+	case status.Behind > 0:
+		fmt.Printf("落后上游 %d 个提交", status.Behind)
+		if status.Ahead > 0 {
+			fmt.Printf("，本地另有 %d 个未推送的提交", status.Ahead)
+		}
+		fmt.Println()
+	case status.Current():
+		fmt.Printf("已是最新：%s，已安装的程序就是这一版\n", upgrade.Short(status.Head))
+		return
+	default:
+		fmt.Printf("代码已是最新（%s），但已安装的程序不是这一版\n", upgrade.Short(status.Head))
+	}
+	if status.Dirty {
+		fmt.Println("注意：源码目录有未提交的改动")
+	}
+	if *checkOnly {
+		return
+	}
+	installed, err := options.Run(ctx, status)
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Printf("已安装 %s（%s）\n", installed, upgrade.Short(status.Head))
+	if _, err := os.Stat(installed + ".bak"); err == nil {
+		fmt.Printf("旧版本保留为 %s.bak\n", filepath.Base(installed))
+	}
+	a := mustApp()
+	if daemon.Running(a.Dir) == 0 {
+		fmt.Println("fly 当前未运行，下次 fly start 即使用新版本")
+		return
+	}
+	fmt.Println("重启 fly 让新版本生效…")
+	cmdRestart()
 }
 
 func fatal(err error) {

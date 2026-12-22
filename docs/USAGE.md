@@ -230,9 +230,10 @@ fly 的下载不会偷偷借用 `HTTP_PROXY` / `HTTPS_PROXY` 等环境变量。�
 | `fly status` | 看本机进程、端口和节点加载情况；不等于互联网已测通 |
 | `fly ui` | 打开唯一管理页 |
 | `fly update` | 刷新在线订阅；本地文件请重新导入 |
-| `fly restart` | 升级程序、改启动参数后重启 |
+| `fly upgrade` | 升级 fly 自己：拉取仓库最新代码、重新构建并安装，运行中会自动重启；`--check` 只检查 |
+| `fly restart` | 改启动参数后重启；升级程序用 `fly upgrade`，不必手动重启 |
 | `fly stop` | 先在插件切 Direct，再停止 |
-| `fly version` | 看程序版本 |
+| `fly version` | 看程序版本和构建提交 |
 | `fly init` | 看配置位置、端口、来源是否已设置；不打印完整订阅链接 |
 | `fly run` | 前台调试，Ctrl+C 退出；不要同时启动后台实例 |
 

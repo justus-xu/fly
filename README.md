@@ -64,7 +64,8 @@ fly ui
 | `fly ui` | 打开管理网页；选节点、测速、更新和修改订阅都在这里 |
 | `fly status` | 看服务器和代理是否就绪 |
 | `fly update` | 立即更新订阅；也可在网页点击 |
-| `fly restart` | 升级程序或改启动参数后重启 |
+| `fly upgrade` | 升级 fly 自己：拉取仓库最新代码、重新构建并安装，运行中会自动重启；`fly upgrade --check` 只检查 |
+| `fly restart` | 改启动参数后重启 |
 | 插件 **Direct**，然后 `fly stop` | 切回浏览器直连并停止服务器 |
 
 关闭网页或终端不会停止后台服务器。重启电脑后需要再次 `fly start`。插件可能记住上次代理模式，停止 fly 前请先切 Direct。

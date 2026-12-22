@@ -48,6 +48,8 @@ fly restart
 
 它使用仓库中已提交的静态文件，不需要 Node。若你改了前端，却没有先 `make frontend`，安装的仍是旧页面。
 
+`fly upgrade` 面向只跟踪仓库更新的使用者：它只安装已提交的代码，源码目录有未提交改动时会拒绝，所以开发中请继续用 `make install`。`fly version` 会显示二进制是从哪个提交构建的（go build 自动写入的 VCS 信息）。
+
 ## 自动检查
 
 ```sh
