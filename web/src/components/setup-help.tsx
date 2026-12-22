@@ -17,6 +17,6 @@ export function SetupHelp({open,setOpen,port}:{open:boolean;setOpen:(open:boolea
       <li><strong>3. 选择节点</strong><p className="mt-1 text-muted-foreground">回到 fly，点击想使用的节点，或选择「自动选择」。顶部会显示当前选择。点「测网站」确认可达性；本机已启动只代表端口就绪。需要代理的网站必须由插件交给 fly。</p></li>
     </ol>
     <p className="rounded-lg bg-blue-50 p-3 text-xs leading-relaxed text-blue-800">代理端口和管理网页端口不同。请把上方端口填进 Proxy Switcher；停止 fly 前，先把插件切回直连。</p>
-    <a className="inline-flex items-center gap-1 text-sm font-medium text-primary" href="https://github.com/justis-xu/fly/blob/master/docs/PROXY_SWITCHER.md" target="_blank" rel="noreferrer">打开插件安装与使用图文教程<ArrowRight className="size-4"/></a>
+    <a className="inline-flex items-center gap-1 text-sm font-medium text-primary" href="https://github.com/justus-xu/fly/blob/master/docs/PROXY_SWITCHER.md" target="_blank" rel="noreferrer">打开插件安装与使用图文教程<ArrowRight className="size-4"/></a>
   </DialogContent></Dialog>;
 }

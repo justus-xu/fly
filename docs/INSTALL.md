@@ -62,7 +62,7 @@ make --version
 ```sh
 mkdir -p ~/Projects
 cd ~/Projects
-git clone https://github.com/justis-xu/fly.git
+git clone https://github.com/justus-xu/fly.git
 cd fly
 ```
 
@@ -83,7 +83,7 @@ pwd
 | `destination path 'fly' already exists` | 已有同名文件夹，不要删除它；如果就是本项目，执行 `cd ~/Projects/fly` 进入已有代码 |
 | 连接超时 | 检查网络是否能访问 GitHub，恢复后再重试 |
 
-已经使用 SSH 认证的人，也可以将克隆地址换成 `git@github.com:justis-xu/fly.git`；两种方式选一种即可。
+已经使用 SSH 认证的人，也可以将克隆地址换成 `git@github.com:justus-xu/fly.git`；两种方式选一种即可。
 
 ## 5. 安装 fly 命令
 

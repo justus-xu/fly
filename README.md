@@ -33,7 +33,7 @@ fly 不附带节点或订阅。你提供自己的订阅，插件把浏览器请�
 先准备 Git、Make、Go 1.26.2 或更高版本。代码仓库需要相应 GitHub 访问权限。
 
 ```sh
-git clone https://github.com/justis-xu/fly.git
+git clone https://github.com/justus-xu/fly.git
 cd fly
 make install
 fly start

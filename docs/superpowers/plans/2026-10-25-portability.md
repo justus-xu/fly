@@ -144,6 +144,6 @@ if a.SubscriptionURL() != oldURL { t.Fatal("failure lost working subscription") 
 
 ### 远端记录
 
-- 修复后的功能提交 a3528a0 已推送并通过 [Check 40189974695](https://github.com/justis-xu/fly/actions/runs/40189974695)，包括完整前端、Go race / vet / build 和真实二进制安装验收。
+- 修复后的功能提交 a3528a0 已推送并通过 [Check 40189974695](https://github.com/justus-xu/fly/actions/runs/40189974695)，包括完整前端、Go race / vet / build 和真实二进制安装验收。
 - 最后文档记录同步到 master 后继续核对该分支工作流、远端相同提交和干净工作区；最终交付以 master 对应的 Check 结果为准。
 - CI 有官方 Actions 从 Node 20 迁移到 Node 24 的上游注记，所有步骤已成功；暂不扩大此次可用性修复范围去升级工作流动作。此项为延期小项，不影响本次结果。

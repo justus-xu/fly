@@ -97,6 +97,6 @@ curl --noproxy '' --socks5-hostname 127.0.0.1:7888 --max-time 20 -o /dev/null -w
 
 ## 交付记录
 
-2026-10-25 本轮已经观察到：独立目录完整安装 / 运行验收通过；67 项 Go race 回归与 vet / build 通过；22 项 React 测试、类型检查及 22 个静态导出文件一致性通过；构建后的蓝白单页及窄屏检查通过；本机安装 / 重启和上述公网诊断通过。独立审查发现的 6 项重要问题均先由失败回归复现，再修复并通过完整检查，没有延期的小问题。功能提交 a3528a0 已通过 [GitHub 独立检查](https://github.com/justis-xu/fly/actions/runs/40189974695)，包括全新目录安装验收。GitHub 每次提交的远端结果以 [Check 工作流](https://github.com/justis-xu/fly/actions/workflows/check.yml) 为准。
+2026-10-25 本轮已经观察到：独立目录完整安装 / 运行验收通过；67 项 Go race 回归与 vet / build 通过；22 项 React 测试、类型检查及 22 个静态导出文件一致性通过；构建后的蓝白单页及窄屏检查通过；本机安装 / 重启和上述公网诊断通过。独立审查发现的 6 项重要问题均先由失败回归复现，再修复并通过完整检查，没有延期的小问题。功能提交 a3528a0 已通过 [GitHub 独立检查](https://github.com/justus-xu/fly/actions/runs/40189974695)，包括全新目录安装验收。GitHub 每次提交的远端结果以 [Check 工作流](https://github.com/justus-xu/fly/actions/workflows/check.yml) 为准。
 
 [返回首页](../README.md) · [使用手册](USAGE.md) · [订阅要求](SUBSCRIPTIONS.md)
