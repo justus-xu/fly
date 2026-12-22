@@ -139,6 +139,22 @@ func CloseConnections() int {
 	return closed
 }
 
+// CloseConnection closes exactly one matching tracker. A stale ID never
+// falls back to closing all connections.
+func CloseConnection(id string) bool {
+	Runtime.RLock()
+	defer Runtime.RUnlock()
+	closed := false
+	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
+		if c.ID() != id {
+			return true
+		}
+		closed = c.Close() == nil
+		return false
+	})
+	return closed
+}
+
 type liveEntry struct {
 	info *statistic.TrackerInfo
 	w    *watched

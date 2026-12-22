@@ -26,6 +26,7 @@ export function useDashboard() {
         api<{proxies:ProxyMap}>('proxies',{signal:request.signal}),
         api<RuleData>('rules',{signal:request.signal}),
       ]);
+      if(info.adopted) routing.config = { ...routing.config, dns_applied: info.adopted.dns, groups: info.adopted.groups, ignored: info.adopted.ignored };
       if(alive.current&&!request.signal.aborted) {setSnapshot({info,proxies:proxies.proxies||{},routing});setConnectionError('');}
       if(info.starting||info.updating)delay=2000;
     } catch(error) {
@@ -54,7 +55,7 @@ export function useDashboard() {
     finally {busyRef.current=false;setBusy(null);}
   };
   return {snapshot,connectionError,operation,busy,dismiss:()=>setOperation(null),
-    select:(name:string)=>act('select','select',{method:'PUT',...jsonBody({name})},'切换失败'),
+    select:(name:string,group?:string)=>act('select','select',{method:'PUT',...jsonBody({name,...(group && {group})})},'切换失败'),
     update:()=>act('update','update',{method:'POST'},'更新失败'),
     save:(url:string,options?:SubscriptionOptions)=>act('save','subscription',{method:'POST',...jsonBody({url,...options})},'保存失败'),
     refresh:async()=>{controller.current?.abort();await refresh();},

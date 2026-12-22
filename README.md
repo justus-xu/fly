@@ -2,7 +2,7 @@
 
 **搭配 Chrome 插件 Proxy Switcher and Manager 使用的本地代理服务器。**
 
-用命令行启动和停止，用一个蓝白网页搜索和排序节点、测延迟 / 测网站、查看和修改规则、更新或导入订阅。前端使用 **Next.js / React / shadcn/ui**，已经打包进程序，普通用户不需要安装 Node.js，也不需要启动第二个前端服务。
+用命令行启动和停止，在蓝白管理网页的六个入口管理概览、节点、多个订阅、分流规则、连接与网络诊断。前端使用 **Next.js / React / shadcn/ui**，已经打包进程序，普通用户不需要安装 Node.js，也不需要启动第二个前端服务。
 
 fly 不附带节点或订阅。你提供自己的订阅，插件把浏览器请求交给 fly，fly 再按规则直连或使用你所选的节点。不设置系统代理，不启用 TUN。
 
@@ -40,7 +40,7 @@ fly start
 fly ui
 ```
 
-1. fly 网页点击「添加订阅」，粘贴**自己的完整订阅链接**，点击「保存并更新」。
+1. fly 网页点击「添加订阅」，粘贴**自己的完整订阅链接**，点击「验证并启用」。
 2. 等到「本机代理已启动」和节点列表出现，选择一个节点或「自动选择」，再点「测网站」确认。
 3. 从[官方 Chrome 商店](https://chromewebstore.google.com/detail/proxy-switcher-and-manage/onnfghpihccifgojkpnnncpagjcdbjod)安装 **Proxy Switcher and Manager**。
 4. 打开插件 → **Manual Proxy** → Profile Name 填 `fly`；HTTP / SSL Proxy 均填 `127.0.0.1`，对应 Port 均填 `7888`；Server Type 选 **HTTP**；Direct 地址列表填 `localhost, 127.0.0.1`。
@@ -73,7 +73,7 @@ fly ui
 
 关闭网页或终端不会停止后台服务器。重启电脑后需要再次 `fly start`。插件可能记住上次代理模式，停止 fly 前请先切 Direct。
 
-订阅是完整的 Clash 配置时，fly 采用它的代理分组、分流规则、DNS 和 hosts；只有节点的订阅使用 fly 的内置分流。订阅里的系统代理、TUN 和额外端口不会开启。可以在「查看 / 修改规则」添加优先执行的域名 / IP 规则。只有交给 fly 的请求才会经过规则；查看 IP 时也可能命中直连。
+订阅是完整的 Clash 配置时，fly 采用它的代理分组、分流规则、DNS 和 hosts；只有节点的订阅使用 fly 的内置分流。订阅里的系统代理、TUN 和额外端口不会开启。可以在「规则」页的「自定义规则」添加优先执行的域名 / IP 规则。只有交给 fly 的请求才会经过规则；查看 IP 时也可能命中直连。
 
 fly 只监听本机地址，也不设置系统代理，所以只有被明确指向它的程序才会经过它。想知道到底是谁在用：`fly connections` 列出最近 10 分钟经过 fly 的程序，`fly status` 发现浏览器以外的程序时会直接提示一行。fly 只提示，不会阻止任何程序；`fly doctor` 会指出是系统代理、启动环境里的代理变量，还是别的代理工具在把流量送进来。
 

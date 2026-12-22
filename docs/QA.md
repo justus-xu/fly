@@ -109,4 +109,11 @@ curl --noproxy '' --socks5-hostname 127.0.0.1:7888 --max-time 20 -o /dev/null -w
 
 2026-10-25 本轮已经观察到：独立目录完整安装 / 运行验收通过；67 项 Go race 回归与 vet / build 通过；22 项 React 测试、类型检查及 22 个静态导出文件一致性通过；构建后的蓝白单页及窄屏检查通过；本机安装 / 重启和上述公网诊断通过。独立审查发现的 6 项重要问题均先由失败回归复现，再修复并通过完整检查，没有延期的小问题。功能提交 a3528a0 已通过 [GitHub 独立检查](https://github.com/justis-xu/fly/actions/runs/40189974695)，包括全新目录安装验收。GitHub 每次提交的远端结果以 [Check 工作流](https://github.com/justis-xu/fly/actions/workflows/check.yml) 为准。
 
+### 2026-12-22 六入口界面联调
+
+- 前端完整 66 项测试、TypeScript 检查和静态构建通过；真实 Go API 形状回归覆盖连接汇总 / 诊断建议 / 单条断开 / 订阅独立分组 / 版本比较。
+- Go 全量 race、vet 通过；新 HOME / FLY_HOME 与随机本机端口的干净安装验收通过，包括实际 HTTP / SOCKS5 转发、多订阅切换、失败回退、进程归属和断开、订阅 DNS 和分组采用、离线缓存。
+- 独立 Chrome 临时配置检查六个页面、首次使用、节点筛选、编辑订阅、规则导航、暂停连接刷新及网站演示结果；桌面 1440px 与概览 390px 无横向溢出，未观察到 JavaScript 异常。截图使用演示 API，不读取个人配置。
+- Next.js 构建发出安全版本提醒，当前构建依赖版本未升级，应在发布前单独评估并更新受影响依赖，再回归静态页面。未修改或重启用户正在运行的实例。
+
 [返回首页](../README.md) · [使用手册](USAGE.md) · [订阅要求](SUBSCRIPTIONS.md)

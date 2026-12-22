@@ -64,6 +64,7 @@ fly 保存多份订阅（下文称 profile），同一时间只有一份在使�
 | `info.nodes` / `info.skipped` | 解析出的节点数 / 跳过的不支持节点数 |
 | `info.used` / `info.total` / `info.expire` | 服务商给的流量与到期（字节、字节、Unix 秒），没有则为 `0` |
 | `info.fetched_at` | 最近一次成功下载的时间（Unix 秒） |
+| `info.dns_applied` / `info.groups` | 订阅记录中的 DNS 采用情况和分组数 |
 | `info.title` / `info.home` / `info.refresh_hint` | 服务商通过响应头给的名称、主页和建议更新间隔（小时），没有则缺省 |
 | `updating` | 是否有一次订阅变更或刷新在进行中 |
 
@@ -184,6 +185,10 @@ fly 保存多份订阅（下文称 profile），同一时间只有一份在使�
 
 断开全部活动连接（用户点「全部断开」时调用），返回 `200 {"ok":true,"closed":12}`。被断开的程序不受其它影响，它们会按自己的逻辑重连或报错。
 
+### `DELETE /api/connections/{id}`
+
+仅断开指定活动连接，成功返回 `{"ok":true,"closed":1}`；连接已不存在或断开失败返回 404，不会退化成断开全部。
+
 ## 环境检查
 
 ### `GET /api/doctor`
@@ -217,6 +222,10 @@ fly 保存多份订阅（下文称 profile），同一时间只有一份在使�
 | `advice` | 建议；没有时这个键缺省 |
 
 顺序固定为系统代理、启动环境、节点解析。`ports` 只在 fly 没运行、用 `fly doctor` 命令检查时出现：守护进程占着自己的端口，网页里不会有这一项。`title`、`detail`、`advice` 都是写给用户看的中文，直接展示即可，界面按 `level` 配色。
+
+## 版本检查
+
+`GET /api/version/check` 复用命令行版本比较，限时 20 秒，不接收远端或路径参数；检查已配置的源码上游，可能更新 Git 的远端跟踪引用，不安装也不重启。成功返回 `up_to_date`、上游提交缩写 `latest` 和说明 `message`；无法检查时返回 503。
 
 ## 兼容接口
 
@@ -260,6 +269,8 @@ fly 保存多份订阅（下文称 profile），同一时间只有一份在使�
 | `proxy_port` / `admin_addr` | 代理端口 / 管理页地址 |
 | `generation` | 配置代数，每次替换配置加一，用来丢弃过期的测试结果 |
 | `version` / `commit` | 程序版本 / 构建提交 |
+| `capabilities` | 当前支持的接口能力列表：profiles、connections、disconnect、doctor、version_check |
+| `built_at` / `source_dir` / `uptime_seconds` | 可用构建信息、可探测源码路径、管理服务运行秒数 |
 | `node_health` | 各节点最近一次自动健康检查的结果 |
 | `imported` / `download_route` | 当前订阅是否本地导入 / 最近一次内容的来源（直连、备用代理、缓存、本地文件） |
 | `other_clients` | 最近十分钟内经过 fly 的**非浏览器**程序名，流量大的在前，没有则空数组。用于概览页「正在使用 fly 的程序」的提示；fly 只提示，不会阻止它们 |

@@ -7,6 +7,7 @@ import (
 	"fly/internal/config"
 	"fly/internal/core"
 	"fly/internal/doctor"
+	"fly/internal/upgrade"
 	"net"
 	"net/http"
 	"os"
@@ -58,9 +59,13 @@ func TestConnectionsAPIReportsProgramsAndClosesOnRequest(t *testing.T) {
 		w := call(s, "GET", "/api/info", "")
 		var info struct {
 			OtherClients []string `json:"other_clients"`
+			Capabilities []string `json:"capabilities"`
 		}
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &info) != nil {
 			t.Fatalf("info = %d %s", w.Code, w.Body.String())
+		}
+		if strings.Join(info.Capabilities, ",") != "profiles,connections,disconnect,doctor,version_check" {
+			t.Fatalf("unexpected capabilities: %v", info.Capabilities)
 		}
 		if info.OtherClients == nil {
 			t.Fatalf("other_clients is null: %s", w.Body.String())
@@ -114,7 +119,22 @@ func TestConnectionsAPIReportsProgramsAndClosesOnRequest(t *testing.T) {
 		t.Fatalf("other clients = %v, want %s", others, own)
 	}
 
-	// Closing is the one thing the page may ask for, and it clears the window.
+	// A stale or different ID must not accidentally close every connection.
+	missing := call(s, "DELETE", "/api/connections/missing", "")
+	if missing.Code != 404 || connections().Active != 1 {
+		t.Fatal("missing ID must not disconnect other connections")
+	}
+	second := &trackedConnection{info: statistic.TrackerInfo{
+		UUID: uuid.Must(uuid.NewV4()), Metadata: &C.Metadata{NetWork: C.TCP, SrcIP: source.Addr(), SrcPort: source.Port(), Host: "second.example.com", DstPort: 443},
+		Start: time.Now(),
+	}}
+	statistic.DefaultManager.Join(second)
+	defer statistic.DefaultManager.Leave(second)
+	one := call(s, "DELETE", "/api/connections/"+second.ID(), "")
+	if one.Code != 200 || connections().Active != 1 || connections().Connections[0].ID != tracker.ID() {
+		t.Fatal("one connection must close without killing the other")
+	}
+	// Closing all clears the window.
 	w := call(s, "DELETE", "/api/connections", "")
 	var closed struct {
 		OK     bool `json:"ok"`
@@ -177,5 +197,24 @@ func TestDoctorAPIRunsTheChecksForTheDaemon(t *testing.T) {
 	// The console is served to the page only.
 	if w = call(s, "POST", "/api/doctor", ""); w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST /api/doctor = %d", w.Code)
+	}
+}
+
+func TestVersionCheckUsesConfiguredUpstreamOnly(t *testing.T) {
+	s := New(&app.App{Dir: t.TempDir(), Cfg: config.Default("")}, "test")
+	called := false
+	s.checkVersion = func(ctx context.Context) (*upgrade.Status, error) {
+		called = true
+		if _, ok := ctx.Deadline(); !ok {
+			t.Fatal("version check has no deadline")
+		}
+		return &upgrade.Status{Head: "aaaaaaaa", UpstreamRef: "bbbbbbbb", Behind: 1, Built: upgrade.Stamp{Revision: "aaaaaaaa"}}, nil
+	}
+	w := call(s, "GET", "/api/version/check", "")
+	if !called || w.Code != 200 || !strings.Contains(w.Body.String(), `"latest":"bbbbbbbb"`) || !strings.Contains(w.Body.String(), `"up_to_date":false`) {
+		t.Fatalf("version = %d %s", w.Code, w.Body.String())
+	}
+	if w = call(s, "POST", "/api/version/check", ""); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST version = %d", w.Code)
 	}
 }

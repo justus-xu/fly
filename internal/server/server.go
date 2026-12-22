@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"io"
@@ -29,17 +30,19 @@ import (
 var content embed.FS
 
 type Server struct {
-	app      *app.App
-	version  string
-	checks   *checks.Manager
-	http     *http.Server
-	updating atomic.Bool
-	updateEr atomic.Value // string
-	examine  examiner
+	app          *app.App
+	version      string
+	checks       *checks.Manager
+	http         *http.Server
+	updating     atomic.Bool
+	updateEr     atomic.Value // string
+	examine      examiner
+	started      time.Time
+	checkVersion func(context.Context) (*upgrade.Status, error)
 }
 
 func New(a *app.App, version string) *Server {
-	s := &Server{app: a, version: version, checks: checks.New(8, 90*time.Second), examine: doctor.Run}
+	s := &Server{app: a, version: version, checks: checks.New(8, 90*time.Second), examine: doctor.Run, started: time.Now(), checkVersion: (upgrade.Options{}).Check}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.handleStatic)
 	mux.HandleFunc("GET /api/info", s.handleInfo)
@@ -54,7 +57,9 @@ func New(a *app.App, version string) *Server {
 	mux.HandleFunc("POST /api/profiles/{id}/update", s.handleRefreshProfile)
 	mux.HandleFunc("GET /api/connections", s.handleConnections)
 	mux.HandleFunc("DELETE /api/connections", s.handleCloseConnections)
+	mux.HandleFunc("DELETE /api/connections/{id}", s.handleCloseConnection)
 	mux.HandleFunc("GET /api/doctor", s.handleDoctor)
+	mux.HandleFunc("GET /api/version/check", s.handleVersionCheck)
 	mux.HandleFunc("GET /panel", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusSeeOther) })
 	mux.HandleFunc("GET /panel/", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusSeeOther) })
 	mux.HandleFunc("GET /api/proxies", s.handleProxies)
@@ -136,6 +141,14 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	resp["imported"] = imported
 	resp["download_route"] = route
 	resp["generation"] = s.app.Generation()
+	resp["capabilities"] = []string{"profiles", "connections", "disconnect", "doctor", "version_check"}
+	resp["uptime_seconds"] = int64(time.Since(s.started).Seconds())
+	if stamp := upgrade.Built(); stamp.Time != "" {
+		resp["built_at"] = stamp.Time
+	}
+	if dir, err := upgrade.SourceDir(""); err == nil {
+		resp["source_dir"] = dir
+	}
 	if profile.ID != "" {
 		resp["profile"] = map[string]any{"id": profile.ID, "name": profile.Name, "host": profile.Host(), "imported": profile.Imported}
 	}

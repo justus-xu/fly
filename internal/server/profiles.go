@@ -92,6 +92,7 @@ func profileView(st app.ProfileState) map[string]any {
 			"used": st.Info.Used(), "total": st.Info.Total, "expire": st.Info.Expire,
 			"fetched_at": st.Info.FetchedAt.Unix(), "nodes": st.Info.Nodes, "skipped": st.Info.Skipped,
 			"title": st.Info.Title, "home": st.Info.Home, "refresh_hint": st.Info.RefreshHint,
+			"dns_applied": st.Info.DNS, "groups": st.Info.Groups,
 		}
 	}
 	return view
