@@ -4,42 +4,23 @@
 
 | 你卡在这里 | 先做这件事 |
 |---|---|
-| 还没装 fly，GitHub 或 Go 依赖下载不了 | 在能联网的可信 Mac 上提前编译，见下方准备步骤 |
+| 还没装 Fly | [下载 Mac 通用安装包](https://github.com/justus-xu/fly/releases/latest/download/Fly-macOS-universal.pkg)，安装后双击应用程序里的 Fly |
 | 已经装好 fly，订阅链接打不开 | 在 Safari 打开本机管理页，导入包含节点的本地文件 |
 | 没有 Chrome | 先试 [Google 中国的 Mac 下载页](https://www.google.cn/chrome/?platform=mac&standalone=1) |
 | 有 Chrome，应用商店打不开 | 节点测通后，在本机「配置指南」里复制启动命令 |
 | 只想浏览网页，不想装插件 | 可以临时启动 Chrome，或使用 Firefox 内置的代理设置 |
 
-## 1. 准备 fly
+## 1. 安装并打开 Fly
 
-**已经能在终端运行 `fly start` 的人，直接跳到第 2 步。** 如果 GitHub 和 Go 依赖源能直接访问，请按[安装教程](INSTALL.md)操作。
+已安装的用户可以直接双击「应用程序」里的 **Fly**。它会启动后台服务并打开管理页，重复打开不会再启动一份。
 
-如果新电脑下载不了源码或依赖，在另一台**芯片架构相同**、能访问这些服务的可信 Mac 上，准备好 Git、Make 和 Go 1.26.2 或更高版本。两台 Mac 可分别运行 `uname -m` 核对，Apple 芯片通常为 `arm64`，Intel 为 `x86_64`。在能联网的 Mac 上执行以下命令。
-
-```sh
-git clone https://github.com/justus-xu/fly.git
-cd fly
-make build
-shasum -a 256 ./fly
-```
-
-把生成的 **fly 可执行文件** 传到新 Mac 的「下载」目录。不要覆盖已有安装，也不要拷贝他人的 `~/.fly` 配置。新 Mac 执行以下命令，核对两边输出的校验值完全一致。
-
-```sh
-cd "$HOME/Downloads"
-shasum -a 256 ./fly
-```
-
-确认来源可信后，若传输时丢失了执行权限，可执行 `chmod u+x ./fly`。接下来在这个目录中用 `./fly start`、`./fly ui` 代替下文的命令。若设备管理策略限制运行，请联系管理员。
+1. 从[发布页](https://github.com/justus-xu/fly/releases/latest)下载 `Fly-macOS-universal.pkg`。Mac 的 Apple 芯片和 Intel 使用同一份安装包，无需选择架构或下载源码。
+2. 当前安装包未经 Apple Developer ID 签名和公证。按[安装教程](INSTALL.md)核对来源与校验值，再双击安装包，按提示完成安装。
+3. 打开「访达」→「应用程序」，双击 **Fly**。如果新 Mac 无法访问 GitHub，可在能访问的可信设备上提前下载同一份安装包及校验文件，传到新 Mac 核对后安装。
 
 ## 2. 用 Safari 导入订阅，测通节点
 
-```sh
-fly start
-fly ui
-```
-
-1. 第二条命令用默认浏览器打开管理页，也可以直接在 Safari 打开 [http://127.0.0.1:7889](http://127.0.0.1:7889)。
+1. 在自动打开的管理页操作，也可以直接在 Safari 打开 [http://127.0.0.1:7889](http://127.0.0.1:7889)。
 2. 选「添加订阅」。能直连服务商时粘贴订阅链接，点「验证并启用」。
 3. 链接打不开时，在能访问服务商的可信设备上下载完整配置并私下传到本机。选「本地文件」，导入包含实际节点的 YAML 或节点链接文本。只有远程节点来源或远程规则集地址的文件，首次导入仍可能需要联网。详见[订阅说明](SUBSCRIPTIONS.md)。
 4. 等到「本机代理已启动」，选择一个节点，在「诊断」里点「测试当前节点网站」，再测「浏览器分流」。后者会经过本机代理端口。两个测试都不需要安装插件。

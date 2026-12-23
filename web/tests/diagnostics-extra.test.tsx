@@ -97,3 +97,16 @@ it('renders the real doctor endpoint, including informational findings and advic
   expect(screen.getByText('检查系统设置')).toBeVisible();
   expect(request).toHaveBeenCalledWith('/api/doctor', expect.objectContaining({ method: 'GET' }));
 });
+
+it('links to Mac releases without attempting a Git update when there is no source checkout', () => {
+  const request = vi.fn();
+  vi.stubGlobal('fetch', request);
+  const packaged = { ...info, source_dir: undefined, capabilities: ['version_check'] };
+  render(<Diagnostics inline info={packaged} disabled={false} controls={controls} />);
+  expect(screen.getByRole('link', { name: '查看最新安装包' })).toHaveAttribute(
+    'href', 'https://github.com/justus-xu/fly/releases/latest'
+  );
+  expect(screen.queryByRole('button', { name: '检查更新' })).not.toBeInTheDocument();
+  expect(screen.queryByText('源码目录')).not.toBeInTheDocument();
+  expect(request).not.toHaveBeenCalled();
+});

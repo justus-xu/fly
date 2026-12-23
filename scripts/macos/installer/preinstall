@@ -1,0 +1,36 @@
+#!/bin/sh
+# Inspection only. Do not follow links, run installed code, or remove anything.
+set -eu
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+id=io.github.justus-xu.fly
+refuse() {
+    echo "Fly 无法安全安装。请确认 $1 未被其他程序占用，且不是符号链接。" >&2
+    exit 1
+}
+[ "${3:-}" = / ] || refuse "安装目标"
+for dir in /usr /usr/local /usr/local/bin /Applications; do
+    [ ! -L "$dir" ] || refuse "$dir"
+    [ ! -e "$dir" ] || [ -d "$dir" ] || refuse "$dir"
+done
+
+# Only the same package can update existing files. A receipt alone is not
+# sufficient; another product may have taken over the path since installation.
+verify_previous() {
+    pkgutil --pkg-info "$id" >/dev/null 2>&1 || refuse "$1"
+    codesign --verify --strict --all-architectures -R="identifier \"$id.$2\"" "$1" || refuse "$1"
+}
+
+cli=/usr/local/bin/fly
+app=/Applications/Fly.app
+[ ! -L "$cli" ] || refuse "$cli"
+[ ! -L "$app" ] || refuse "$app"
+if [ -e "$cli" ]; then
+    [ -f "$cli" ] && [ "$(stat -f %l "$cli")" = 1 ] || refuse "$cli"
+    verify_previous "$cli" cli
+fi
+if [ -e "$app" ]; then
+    [ -d "$app" ] || refuse "$app"
+    links=$(find "$app" -type l -print -quit) || refuse "$app"
+    [ -z "$links" ] || refuse "$app"
+    verify_previous "$app" launcher
+fi

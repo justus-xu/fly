@@ -1,6 +1,6 @@
 # 开发与检查
 
-这份文件面向修改代码的人。普通用户请直接看[安装教程](INSTALL.md)，不需要启动 Next.js。
+在 Mac 上直接使用 fly，请[下载通用安装包](INSTALL.md)。开发者可先看[从源码构建和安装](BUILD_FROM_SOURCE.md)，其中包括 Git、Make 和 Go 的安装、PATH 配置、离线转入、升级与卸载。
 
 ## 架构和端口
 
@@ -39,16 +39,16 @@ make frontend
 
 它会进入 web，用 `npm ci` 按锁文件安装，再构建并更新 `internal/server/ui/`。生成文件要和源码一起提交；不要手工编辑生成 JS/CSS。构建使用源码摘要作为 build ID，以减少无关生成变化。
 
-只安装普通程序：
+如需把当前工作区的代码安装到开发机，在仓库根目录执行以下命令。
 
 ```sh
 make install
 fly restart
 ```
 
-它使用仓库中已提交的静态文件，不需要 Node。若你改了前端，却没有先 `make frontend`，安装的仍是旧页面。
+上面的命令直接嵌入 `internal/server/ui/` 中的静态文件。修改前端后要先运行 `make frontend`，否则安装的仍是旧页面。若开发机另有安装包版，用 `type -a fly` 核对命令指向，确保重启的是刚安装的版本。
 
-`fly upgrade` 面向只跟踪仓库更新的使用者：它只安装已提交的代码，源码目录有未提交改动时会拒绝，所以开发中请继续用 `make install`。`fly version` 会显示二进制是从哪个提交构建的（go build 自动写入的 VCS 信息）。
+[源码版升级](BUILD_FROM_SOURCE.md#升级源码版)使用 `fly upgrade` 跟踪当前分支的上游。此命令只安装已提交的代码，源码目录有未提交改动时会拒绝升级。开发中的修改请用 `make install` 验证。`fly version` 可查看 Go 构建时记录的版本和提交。安装包用户通过[重新安装新版](INSTALL.md#升级或重装)升级。
 
 ## 自动检查
 
@@ -152,3 +152,15 @@ python3 scripts/acceptance/clean_room.py --binary ./fly --install
 请求与响应的字段见 [API.md](API.md)。所有管理 API 仍只在回环地址、合法 Host / Origin 下使用；响应不缓存。错误脱敏覆盖 HTTP 地址和节点分享 URI，不公开令牌或认证头。
 
 私有数据目录可用绝对路径 FLY_HOME 指定，所有关联命令必须使用同一目录。普通用户按默认 ~/.fly 使用即可。守护进程采用 Unix 接口，当前安装 / GUI 实测范围是 macOS；Windows 不属于支持范围。
+
+## 构建 macOS 通用安装包
+
+在有 Go 和 Xcode 命令行工具的 Mac 上，确认工作区干净、前端导出与当前源码一致，再从仓库根目录运行以下命令。脚本会生成临时目录，完成后打印安装包路径和 SHA-256 校验值。
+
+```sh
+scripts/package-macos.sh
+```
+
+也可传入空输出目录，例如 `scripts/package-macos.sh ../fly-release`。产物为 `Fly-macOS-universal.pkg`，同时包含 arm64 与 x86_64。构建时读取 `main.go` 的版本号，使用 `-trimpath` 移除构建路径。默认对程序做临时签名，安装包本身不带 Developer ID 签名。脚本支持显式传入证书名称，Apple 公证需另行完成。
+
+安装包将 `Fly.app` 放入「应用程序」，同时安装 `/usr/local/bin/fly`。启动器只负责依次运行 `fly start` 和 `fly ui`。发布前解包检查预安装脚本、包内路径和两个 CPU 架构，在隔离的 HOME 下对实际打包程序运行 `scripts/acceptance/clean_room.py --binary <解包后的程序路径>`。安装包版的版本区链接到 GitHub Releases，源码版仍可检查 Git 上游。

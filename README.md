@@ -1,45 +1,49 @@
-# fly
+# Fly
 
-**fly 是运行在 Mac 上的本地代理服务器。** 用命令行启停，在管理网页里选节点、管订阅、改规则、看连接和测网站。前端已经打包进程序，普通用户无需安装 Node.js。
+在 Mac 上用浏览器管理订阅、切换节点、设置分流规则，查看哪些程序正在使用代理。Fly 只在本机运行，不改系统代理，不开启 TUN。
 
-**[新 Mac 第一次用，没有 Chrome、插件或现成代理？从这里开始](docs/FIRST_RUN.md)**
+**[下载 macOS 通用安装包](https://github.com/justus-xu/fly/releases/latest/download/Fly-macOS-universal.pkg)**　·　[安装教程](docs/INSTALL.md)　·　[首次使用](docs/FIRST_RUN.md)　·　[版本与校验值](https://github.com/justus-xu/fly/releases/latest)
 
-先在 Safari 打开管理页，添加自己的订阅并测试节点。fly 不附带节点，不改系统代理，也不开启 TUN。浏览器要使用 fly，还需单独设置代理。Chrome 插件 Proxy Switcher and Manager 是可选的日常开关。
+适用于 macOS 12 及以上版本，同时支持 Apple 芯片和 Intel。双击安装包，安装完成后在「应用程序」中打开 **Fly**。无需安装开发工具。
 
-[▶ 观看 40 秒上手视频 · 从 Safari 到 Chrome](docs/videos/fly-promo-v3.mp4)
+> 当前安装包未经 Apple Developer ID 签名和公证。安装前请核对[下载来源和校验值](docs/INSTALL.md#安装并打开-fly)。已有旧版或其他同名程序时，请先看[升级或重装](docs/INSTALL.md#升级或重装)。
 
-![fly 管理页，节点和订阅信息均为演示数据](docs/images/03-dashboard.jpg)
+## 42 秒上手
 
-## 第一次用，从这里开始
+https://github.com/user-attachments/assets/9829fe74-62c6-49f9-bb5b-dc2223faf3d9
 
-| 你现在要做什么 | 看这份图文教程 |
+<details>
+<summary>播放器加载失败？展开观看完整动图</summary>
+
+![从安装 Fly 到测试并配置浏览器的完整操作](docs/images/fly-promo-v4.gif)
+
+</details>
+
+[下载高清视频（MP4）](https://github.com/justus-xu/fly/releases/latest/download/fly-promo-v4.mp4) · [查看图文步骤](docs/FIRST_RUN.md)
+
+## 第一次使用
+
+1. **打开 Fly**。默认浏览器会打开管理页，也可以在 Safari 访问 [127.0.0.1:7889](http://127.0.0.1:7889)。
+2. **添加自己的订阅**。粘贴订阅链接或导入本地配置，选择节点，在「诊断」里测试网站。Fly 不附带节点。
+3. **连接浏览器**。还没装 Chrome 或者打不开应用商店，可以先在「配置指南」里复制下载或启动命令。想随时切回直连，再按需配置浏览器插件。
+
+![Fly 管理页，节点和订阅信息均为演示数据](docs/images/03-dashboard.jpg)
+
+## 操作手册
+
+| 我想做什么 | 查看说明 |
 |---|---|
-| 安装 fly，不知道 Go / 终端怎么用 | **[安装教程：从打开终端到启动成功](docs/INSTALL.md)** |
-| 不知道 Proxy Switcher 是什么、在哪里安装、每个框怎么填 | **[插件超详细教程：安装 → 固定图标 → 填参数 → 保存启用 → 验证 → 切回直连](docs/PROXY_SWITCHER.md)** |
-| 已经装好，想换节点、排序、测网站、编辑规则 | **[日常使用图文手册](docs/USAGE.md)** |
-| 不知道订阅地址要求、下载不通或想导入文件 | **[订阅格式、下载与缓存说明](docs/SUBSCRIPTIONS.md)** |
-| 网页打不开、规则不见了、端口不明白 | **[常见问题：按现象一步步排查](docs/FAQ.md)** |
-| 想核对测试结果和验证范围 | [QA 清单与验证记录](docs/QA.md) |
-| 想修改 Next.js 页面或参与开发 | [开发说明](docs/DEVELOPMENT.md) |
+| 安装、升级或卸载 Fly | [Mac 安装教程](docs/INSTALL.md) |
+| 在没有 Chrome、插件或现成代理的 Mac 上起步 | [首次使用指南](docs/FIRST_RUN.md) |
+| 安装 Proxy Switcher，在 Chrome 中切换代理与直连 | [插件图文教程](docs/PROXY_SWITCHER.md) |
+| 管理订阅、选择节点、设置规则、查看连接或诊断网络 | [日常使用手册](docs/USAGE.md) |
+| 确认订阅格式、导入本地文件或排查下载问题 | [订阅说明](docs/SUBSCRIPTIONS.md) |
+| 解决打不开网页、网络异常或端口冲突 | [常见问题](docs/FAQ.md) |
+| 从源码构建、修改界面或运行测试 | [开发说明](docs/DEVELOPMENT.md) · [源码安装](docs/BUILD_FROM_SOURCE.md) · [验证记录](docs/QA.md) |
 
-下面是使用 Chrome 插件时的请求路径。
+## 浏览器如何接入
 
 ![浏览器、Proxy Switcher 和 fly 的关系](docs/images/00-how-it-works.svg)
-
-## 熟悉命令行的人可以快速开始（macOS）
-
-从源码安装需要 Git、Make、Go 1.26.2 或更高版本，还要能访问 GitHub 仓库和 Go 依赖源。网络不通时，可在[另一台可信的联网 Mac 上编译，再转入匹配芯片的程序](docs/FIRST_RUN.md)。
-
-```sh
-git clone https://github.com/justus-xu/fly.git
-cd fly
-make install
-fly start
-```
-
-1. 用 Safari 打开 [http://127.0.0.1:7889](http://127.0.0.1:7889)。点「添加订阅」，粘贴能直连的完整链接，或导入已展开节点、无需下载外部资源的本地文件。点「验证并启用」。
-2. 选一个节点，打开「诊断」→「当前节点」→「测试当前节点网站」。无需安装插件即可测试。
-3. 要让 Chrome 使用 fly，按[首次使用指南](docs/FIRST_RUN.md)临时通过本机代理启动 Chrome，或按[插件图文教程](docs/PROXY_SWITCHER.md)配置日常开关。管理页的「快速上手」或「配置指南」里也可查看「没有 Chrome，或应用商店打不开？」。
 
 ## 只有两个本机端口
 
@@ -50,7 +54,7 @@ fly start
 
 没有额外控制端口，旧 `/panel/` 回到同一个网页。首次订阅成功前，只有管理页可用，代理端口尚未就绪。实际端口改过时，以 `fly status` 和页面显示为准。
 
-## 平时只记这几条
+## 常用命令（可选）
 
 | 命令 / 操作 | 用途 |
 |---|---|
@@ -59,13 +63,13 @@ fly start
 | `fly status` | 看服务器和代理是否就绪 |
 | `fly update` | 立即更新当前订阅，`--all` 更新全部；也可在网页点击 |
 | `fly sub` | 管理多份订阅：`add` 添加、`list` 列出、`use <名称>` 切换、`rm` 删除 |
-| `fly upgrade` | 升级 fly 自己：拉取仓库最新代码、重新构建并安装，运行中会自动重启；`fly upgrade --check` 只检查 |
+| `fly upgrade` | 仅用于源码版。安装包版请[下载新版并重装](docs/INSTALL.md#升级或重装) |
 | `fly connections` | 看哪些程序正在经过 fly：最近 10 分钟的程序、当前连接和流量；只查看，不拦截 |
 | `fly doctor` | 检查系统代理、启动环境里的代理变量、节点 DNS 劫持和端口占用；只报告，不修改 |
 | `fly restart` | 改启动参数后重启 |
 | `fly stop` | 停止服务器。先完全退出临时启动的 Chrome，或把插件切到 **Direct** |
 
-关闭网页或终端不会停止后台服务器。重启电脑后需要再次 `fly start`。
+关闭网页或终端不会停止后台服务器。重启电脑后，再次双击「应用程序」里的 Fly 即可。
 
 订阅是完整的 Clash 配置时，fly 采用它的代理分组、分流规则、DNS 和 hosts；只有节点的订阅使用 fly 的内置分流。订阅里的系统代理、TUN 和额外端口不会开启。可以在「规则」页的「自定义规则」添加优先执行的域名 / IP 规则。只有交给 fly 的请求才会经过规则；查看 IP 时也可能命中直连。
 
@@ -75,7 +79,7 @@ fly 只监听本机地址，也不设置系统代理，所以只有被明确指�
 
 ## 数据与许可
 
-配置、缓存和日志位于 `~/.fly/`；可用绝对路径 FLY_HOME 指定独立目录。在线订阅及其规则资源默认每 24 小时更新，文件需重新导入。更换来源先验证，失败保留旧配置；缓存按来源隔离，规则单独保存。`make uninstall` 保留这些数据。
+配置、缓存和日志位于 `~/.fly/`；可用绝对路径 FLY_HOME 指定独立目录。在线订阅及其规则资源默认每 24 小时更新，文件需重新导入。更换来源先验证，失败保留旧配置；缓存按来源隔离，规则单独保存。按[卸载说明](docs/INSTALL.md#卸载并保留订阅)移除程序会保留这些数据。
 
 **订阅链接、配置和缓存含凭据，请勿公开分享。** fly 不提供隐藏进程或绕过终端安全检测的功能。
 

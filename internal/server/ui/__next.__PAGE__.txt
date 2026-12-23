@@ -2,7 +2,7 @@
 2:I[265,[],""]
 3:I[279,[],""]
 7:"static/chunks/93-ee1eb4b57b3626e8.js"
-8:"static/chunks/app/page-9c27fdd6ab17391e.js"
+8:"static/chunks/app/page-94ff3173f60a0126.js"
 9:I[282,["93","$7","974","$8"],"default"]
 a:I[262,[],"OutletBoundary"]
 b:"$Sreact.suspense"
@@ -15,7 +15,7 @@ f:I[262,[],"$e"]
 :HL["/_next/static/css/69fe3a3fb4e3f33a.css","style"]
 5:X
 6:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[["$","$L9",null,{}],[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/69fe3a3fb4e3f33a.css","precedence":"next"}]],["$","$La",null,{"children":["$","$b",null,{"name":"Next.MetadataOutlet","children":"$@c"}]}]]}],"p":"$@d","v":null,"s":"$5"}}]]
-0:{"t":{"t":{"s":"","h":80,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/b153aec8aede2632.css","precedence":"next"}]],["$","html",null,{"lang":"zh-CN","children":["$","body",null,{"children":["$","$L2",null,{"parallelRouterKey":"children","template":["$","$L3",null,{}],"notFound":[["$","main",null,{"className":"dashboard","children":[["$","h1",null,{"className":"text-xl font-semibold","children":"这个页面不存在"}],["$","p",null,{"className":"mt-3 text-muted-foreground","children":"请回到 fly 管理页面继续使用。"}],["$","a",null,{"href":"/","className":"mt-5 inline-block text-primary","children":"返回 fly"}]]}],[]]}]}]}]]}],"p":"$@4","v":null,"s":"$5"},"c":"$Q6"},"h":{"r":["$","$1","h",{"children":[null,["$","$Lf",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L11",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$b",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"fly · 本地代理服务器"}],["$","meta","1",{"name":"description","content":"管理本机代理、订阅节点与分流规则"}],["$","link","2",{"rel":"icon","href":"/icon.svg?44ef6d196a373e8b","type":"image/svg+xml","sizes":"any"}],["$","$L12","3",{}]]}]}],null]}],null]}],"p":"$@13","v":null,"s":"$5"}},"u":"$@14","b":"340b321ffa8b2340e9e0"}
+0:{"t":{"t":{"s":"","h":80,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/b153aec8aede2632.css","precedence":"next"}]],["$","html",null,{"lang":"zh-CN","children":["$","body",null,{"children":["$","$L2",null,{"parallelRouterKey":"children","template":["$","$L3",null,{}],"notFound":[["$","main",null,{"className":"dashboard","children":[["$","h1",null,{"className":"text-xl font-semibold","children":"这个页面不存在"}],["$","p",null,{"className":"mt-3 text-muted-foreground","children":"请回到 fly 管理页面继续使用。"}],["$","a",null,{"href":"/","className":"mt-5 inline-block text-primary","children":"返回 fly"}]]}],[]]}]}]}]]}],"p":"$@4","v":null,"s":"$5"},"c":"$Q6"},"h":{"r":["$","$1","h",{"children":[null,["$","$Lf",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L11",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$b",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"fly · 本地代理服务器"}],["$","meta","1",{"name":"description","content":"管理本机代理、订阅节点与分流规则"}],["$","link","2",{"rel":"icon","href":"/icon.svg?44ef6d196a373e8b","type":"image/svg+xml","sizes":"any"}],["$","$L12","3",{}]]}]}],null]}],null]}],"p":"$@13","v":null,"s":"$5"}},"u":"$@14","b":"71b55b85d2f889b1c0cb"}
 c:null
 5:300
 14:true

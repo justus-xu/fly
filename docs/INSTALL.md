@@ -1,243 +1,82 @@
-# 安装 fly：从打开终端开始（macOS）
+# 在 Mac 上安装 fly
 
-全新 Mac 上可以先用 Safari 配置 fly。你需要自己的订阅，无需预装 Chrome、插件、Clash 或其他代理。本文介绍 macOS 上的源码安装，当前不支持 Windows 守护进程。
+**[下载 Fly 通用安装包](https://github.com/justus-xu/fly/releases/latest/download/Fly-macOS-universal.pkg)** · [查看最新版本](https://github.com/justus-xu/fly/releases/latest) · [下载校验值 SHA256SUMS](https://github.com/justus-xu/fly/releases/latest/download/SHA256SUMS)
 
-**先确认能否访问 GitHub 和 Go 依赖源。** 如果不能，可在另一台可信、联网的 Mac 上编译匹配目标芯片的程序，再转入新电脑。具体步骤见[首次使用指南](FIRST_RUN.md)。已有可运行的二进制文件，可跳到[第 6 步](#6-启动服务器并添加订阅)。
+适用于 **macOS 12 及以上版本**。Apple 芯片和 Intel Mac 使用同一个安装包。无需安装开发工具，第一次配置可直接用 Safari。请准备自己的 Clash / Mihomo 订阅链接或文件，fly 不提供节点。
 
-从源码编译需要 Git、Make 和 Go。前端已内嵌，无需安装 Node.js 或 npm。
+## 安装并打开 Fly
 
-## 1. 打开终端，认识怎么输入命令
+1. 从上方链接下载 `Fly-macOS-universal.pkg`。如果这台 Mac 已安装过 fly，或已有同名命令（例如 Fly.io），安装前先看[升级或重装](#升级或重装)。
+2. 在「下载」中双击安装包，按 macOS 安装器的提示操作。系统可能要求管理员授权。
+3. 打开「访达」→「应用程序」，双击 **Fly**。它会启动后台服务，并在默认浏览器打开管理页。
 
-1. 按 `Command + 空格` 打开 Spotlight 搜索。
-2. 输入「终端」或 `Terminal`。
-3. 按回车，打开系统自带终端。
-4. 复制本文代码框内的命令，粘贴到终端，再按回车。
-5. 等待执行完，出现下一行可输入的位置，再继续下一步。
+如果网页没有自动打开，可用 Safari 访问 [http://127.0.0.1:7889](http://127.0.0.1:7889)。改过端口时，以 `fly status` 显示的管理地址为准。
 
-不要把代码框外的解释文字粘进去。代码里没有需要复制的 `$` 或 `%` 前缀。报错时先处理当前步骤，不要一路往下执行。
+**如果 macOS 提示无法验证开发者**，请先停下来核对来源。当前安装包尚未使用 Apple Developer ID 签名，也未经过 Apple 公证。请确认下载自 [justus-xu/fly 的发布页](https://github.com/justus-xu/fly/releases/latest)，参照 [Apple 关于在 Mac 上安全打开 App 的说明](https://support.apple.com/zh-cn/102445)处理系统提示。来源不明、校验不符、文件损坏或系统提示有害时，请勿安装。受管理的 Mac 请联系管理员。
 
-## 2. 安装 Git 和 Make 所需的 Apple 命令行工具
+<details>
+<summary>如何核对下载的文件？</summary>
 
-在终端执行：
-
-```sh
-xcode-select --install
-```
-
-- 如果出现安装窗口，按窗口提示完成安装，可能需要等几分钟。
-- 如果提示工具已经安装，直接继续。
-- 不需要为了 fly 下载完整的 Xcode。
-
-安装完后，分别执行：
+按 `⌘ + 空格`，搜索并打开「终端」。如果文件保存在默认的「下载」目录且未改名，粘贴以下命令并按回车。
 
 ```sh
-git --version
-make --version
+shasum -a 256 "$HOME/Downloads/Fly-macOS-universal.pkg"
 ```
 
-两条命令都应输出版本信息。若提示命令找不到，完成 Apple 安装后关闭终端，重新打开，再试一次。
+从同一版本的发布页下载 `SHA256SUMS`，用文本编辑器打开，对照安装包对应的整串校验值。两者应完全一致。校验值可以帮助核对文件内容，不能代替开发者签名或公证。
 
-## 3. 安装 Go
+</details>
 
-1. 点左上角苹果菜单 →「关于本机」。
-2. 看「芯片 / 处理器」：Apple M 系列选 **Apple Silicon / ARM64**，Intel 处理器选 **Intel / AMD64**。
-3. 打开 [Go 官方下载页](https://go.dev/dl/)。
-4. 下载与你的芯片对应的 **macOS 安装包 `.pkg`**，版本需要 **Go 1.26.2 或更高**。
-5. 打开下载的安装包，按安装器提示完成安装。
-6. 关闭旧终端窗口，重新打开终端。
-7. 执行：
+## 第一次添加订阅
 
-   ```sh
-   go version
-   ```
+1. 在「概览」点 **添加订阅**。选择「在线链接」并粘贴完整订阅地址，或选择「本地文件」导入已下载的配置。
+2. 点 **验证并启用**，等页面显示「本机代理已启动」和节点列表。选择一个节点，也可以保留「自动选择」。
+3. 打开「诊断」→「当前节点」→「测试当前节点网站」。测试由 fly 发起，暂时不需要 Chrome 或浏览器插件。
 
-8. 应出现类似 `go version go1.26.2 darwin/arm64` 的文字。你的版本可以更新；Intel Mac 的结尾可能是 `darwin/amd64`。
+![首次打开 fly 管理页](images/01-first-run.jpg)
 
-如果仍是 `command not found: go`，先重新打开终端；再检查官方安装器是否成功，不要反复安装 fly 来解决 Go 未安装的问题。
+若链接打不开，可从可信设备私下传入含实际节点的文件，最大 8 MiB。只引用远程节点或规则集的配置仍可能需要联网。详见[首次使用指南](FIRST_RUN.md)和[订阅格式说明](SUBSCRIPTIONS.md)。
 
-## 4. 下载 fly 的代码
+## 让浏览器使用 fly
 
-建议把代码放在固定位置，之后升级还要用到它。下面会建立 `~/Projects` 文件夹：`~` 表示你的个人主目录。
+Fly 不会修改系统代理。要让 Chrome 流量经过 fly，请按 [Proxy Switcher 图文教程](PROXY_SWITCHER.md)配置插件。没有 Chrome 或应用商店打不开时，参见[新 Mac 首次使用指南](FIRST_RUN.md)。
 
-依次执行，每行按一次回车：
-
-```sh
-mkdir -p ~/Projects
-cd ~/Projects
-git clone https://github.com/justus-xu/fly.git
-cd fly
-```
-
-成功后，终端当前位置就是项目目录。可以执行：
-
-```sh
-pwd
-```
-
-结尾应是 `/Projects/fly`。
-
-出现不同情况时：
-
-| 提示 | 怎么处理 |
+| 要做的事 | 默认地址 |
 |---|---|
-| `Repository not found` / 要求登录 | 确认 GitHub 账号拥有仓库访问权限；私有仓库需要先配置 GitHub 认证 |
-| `Authentication failed` | GitHub HTTPS 不接受账号密码作为 Git 密码；使用你已有的 GitHub CLI、SSH 或访问令牌认证方式，不要把令牌贴到 issue |
-| `destination path 'fly' already exists` | 已有同名文件夹，不要删除它；如果就是本项目，执行 `cd ~/Projects/fly` 进入已有代码 |
-| 连接超时 | 检查网络，或[从另一台可信的 Mac 转入已编译的程序](FIRST_RUN.md) |
+| 打开管理页、切换节点 | [http://127.0.0.1:7889](http://127.0.0.1:7889) |
+| 在插件里填写 HTTP 和 SSL 代理 | 主机 `127.0.0.1`，端口 `7888`，类型选 HTTP |
 
-已经使用 SSH 认证的人，也可以将克隆地址换成 `git@github.com:justus-xu/fly.git`；两种方式选一种即可。
+配置好后，在 Chrome 中打开一个网页，到管理页的「连接」查看请求是否经过 fly。
 
-## 5. 安装 fly 命令
+## 日常使用和停止
 
-确保终端在项目目录，执行：
+双击「应用程序」中的 **Fly** 即可再次打开管理页。关闭网页或终端后，服务仍会在后台运行。Fly 不添加开机自启项，重启 Mac 后请再打开一次 Fly。
 
-```sh
-make install
-```
-
-首次执行会下载 Go 依赖并编译，等待命令结束。成功时会显示：
-
-```text
-已安装到 /某个目录/fly
-```
-
-安装位置由环境决定：优先使用可写的 `/opt/homebrew/bin`，否则是 Go 的 `GOPATH/bin`。**以你屏幕上的实际输出为准。**
-
-再执行：
-
-```sh
-command -v fly
-fly version
-```
-
-第一条应显示安装路径；第二条应显示 `fly 0.1.0`（版本以项目为准）。这说明终端已经能找到 fly。
-
-### 提示 `command not found: fly` 怎么办
-
-如果 `make install` 已经成功，但找不到命令：
-
-1. 查看安装时最后一行的路径。
-2. 如果安装到了 Go 的目录，执行以下两行，把这个目录加入当前终端的搜索路径并保存到 `~/.zprofile`：
-
-   ```sh
-   export PATH="$(go env GOPATH)/bin:$PATH"
-   printf '\nexport PATH="%s/bin:$PATH"\n' "$(go env GOPATH)" >> ~/.zprofile
-   ```
-
-3. 再运行 `fly version`。下次打开新终端也会读取保存的路径。
-4. 这两行只需处理路径时执行一次，不需要每次启动都追加。
-
-如果你自行指定了安装目录，例如 `make install DEST="$HOME/.local/bin"`，请把**那个目录**加入 PATH，而不是照抄另一个目录。PATH 的作用只是让终端找到已安装的命令，不会启动代理。
-
-## 6. 启动服务器并添加订阅
-
-安装好命令后，在终端执行 `fly start`。看到「已在后台启动」或「已在运行」后，用 **Safari** 打开 [http://127.0.0.1:7889](http://127.0.0.1:7889)。如果只转入了程序且未加入 PATH，请在程序所在目录执行 `./fly start`，后续命令也把 `fly` 写成 `./fly`。
-
-- `fly ui` 可以用默认浏览器打开管理页。没有订阅时，管理页也能打开。
-- 看到「⚠ 注意」时，可运行 `fly doctor` 查看[环境检查结果](FAQ.md#和-clash-verge-同时开着会怎样)。
-
-![没有订阅时的 fly 页面](images/01-first-run.jpg)
-
-1. 在概览点「添加订阅」。如果新 Mac 能直接下载订阅，选择「在线链接」，粘贴服务商提供的完整 Clash / Mihomo 订阅链接。
-2. 如果无法直连，又没有备用代理，改选「本地文件」。在能下载的设备上先取得已展开节点、规则内联或仅含节点的文件，再转到新 Mac。引用远程节点或规则集的文件仍可能需要联网。
-3. 点「验证并启用」。看到「本机代理已启动」和节点列表后，选择一个节点或「自动选择」。
-4. 进入「诊断」→「当前节点」→「测试当前节点网站」。连接失败时先换节点，或[检查订阅和网络](FAQ.md#代理突然不可用自动选择也失败)。这一步由 fly 发起，不需要 Chrome 或插件。
-
-![粘贴订阅并保存，图中内容为演示数据](images/02-subscription.jpg)
-
-文件最多 8 MiB。导入失败时按[订阅与文件操作](USAGE.md#3-第一次添加在线订阅)检查来源和[格式限制](SUBSCRIPTIONS.md)。尚无可用节点时，不能用 fly 自己下载第一份订阅。
-
-## 7. 让 Chrome 使用 fly（可选）
-
-在 Safari 打开管理页不会改变浏览器的联网方式。只需要管理订阅或测试节点，可以跳过这一步。
-
-- **没有 Chrome**　先试 [Google 官方 Mac 下载页](https://www.google.cn/chrome/?platform=mac&standalone=1)。网络环境不同，页面或安装包可能无法直连。此时可按[首次使用指南](FIRST_RUN.md)通过已验证的 fly 节点下载。
-- **Chrome 应用商店打不开**　按[首次使用指南](FIRST_RUN.md)临时通过 fly 的代理端口启动 Chrome。管理页「快速上手」或「配置指南」中的「没有 Chrome，或应用商店打不开？」也提供帮助。
-- **想每天一键切换**　按 [Proxy Switcher 图文教程](PROXY_SWITCHER.md)安装并配置插件。
-
-| 位置 | 应使用的默认地址 |
-|---|---|
-| Safari 或 Chrome 打开管理页 | `http://127.0.0.1:7889` |
-| Proxy Switcher 的 HTTP Proxy / SSL Proxy | 主机 `127.0.0.1`，Port `7888`，Server Type 选 HTTP |
-
-## 8. 每天使用和关闭
-
-电脑没重启、fly 已经在运行时，不需要反复启动。平时用 `fly ui` 打开网页，选节点或更新订阅。
-
-重启电脑后：
-
-```sh
-fly start
-fly ui
-```
-
-使用插件时，选择 **Manual Proxy** 并确认已选中 `fly`。使用临时启动方式时，按[首次使用指南](FIRST_RUN.md)重新启动 Chrome。
-
-停用前，把插件切到 **Direct**，或退出临时启动的 Chrome。然后运行以下命令。
+**要停止服务**，请先将插件切到 Direct（直连），或退出临时使用代理的浏览器。按 `⌘ + 空格` 搜索「终端」，打开后输入以下命令并按回车。
 
 ```sh
 fly stop
 ```
 
-关闭终端或关闭 fly 网页**不会**停止后台服务器；重启电脑会停止。项目默认不创建开机自启任务。
+安装包同时提供 `/usr/local/bin/fly`。如果终端提示找不到命令，可用 `/usr/local/bin/fly stop`。其他常用命令有 `fly start`、`fly ui`、`fly status` 和 `fly doctor`，详见[日常使用手册](USAGE.md)。
 
-## 9. 升级到仓库最新版
+## 升级或重装
 
-以下步骤适用于从源码安装的用户，会替换本机程序并保留配置与缓存。先将插件切到 **Direct**，或退出临时启动的 Chrome。若只转入了二进制文件，请在原编译设备上更新并重新构建，再转入新版本。
+1. 先切回直连，停止旧服务。已有多个版本时，在终端用 `type -a fly` 查看路径，用 `command -v fly` 确认当前命令指向。请用原来启动此项目的程序执行 `fly stop`。若命令指向其他工具，请勿对它执行停止操作。
+2. 从[发布页](https://github.com/justus-xu/fly/releases/latest)下载新版安装包，或用同一版本的安装包重装。双击安装，保留 `~/.fly/` 中的订阅、规则和缓存。
+3. 在「应用程序」中再次打开 **Fly**，确认节点加载成功，再恢复浏览器代理设置。
 
-最省事的方式是一条命令：
+**留意同名程序。** 如果 `/usr/local/bin/fly` 已属于其他工具（例如 Fly.io），安装器会避免覆盖它。请先确认原程序的用途和安装位置，遇到冲突时不要直接删除。旧源码版也可能保留在其他目录，安装完成后可用 `/usr/local/bin/fly version` 确认安装包版本。
 
-```sh
-fly upgrade
-```
+`fly upgrade` 只适用于[从源码安装的版本](BUILD_FROM_SOURCE.md#升级源码版)。管理页的「更新订阅」只更新订阅内容。
 
-它会回到安装时的代码目录，检查仓库有没有新提交；有就拉取并重新构建，然后替换程序。fly 正在运行时会自动重启，旧版本保留为 `fly.bak`。只想知道有没有新版，用 `fly upgrade --check`。源码目录里有你自己未提交的改动时，它会拒绝并提示，不会覆盖你的文件。
+## 卸载并保留订阅
 
-如果 `fly upgrade` 提示找不到源码目录，或你想手动控制每一步：
+1. 先切回直连，运行 `/usr/local/bin/fly stop` 停止安装包版的服务。
+2. 在「访达」→「应用程序」中，将 `Fly.app` 移到废纸篓。
+3. 在「访达」按 `⇧ + ⌘ + G`，输入 `/usr/local/bin`。确认 `fly` 属于本项目的安装包后，只将这个文件移到废纸篓。系统可能要求管理员授权。
+4. 如曾安装源码版，另见[卸载源码版](BUILD_FROM_SOURCE.md#卸载源码版)。浏览器插件可以保留在 Direct，或在 `chrome://extensions/` 中移除。
 
-1. 打开终端，回到安装时保存的代码目录：
+保留 `~/.fly/` 即可在重装后继续使用原配置。这个目录可能含有订阅地址和凭据，请勿公开分享。
 
-   ```sh
-   cd ~/Projects/fly
-   ```
-
-2. 查看代码目录有没有你自己修改的文件：
-
-   ```sh
-   git status --short
-   ```
-
-3. **没有输出**时，依次执行：
-
-   ```sh
-   git pull --ff-only
-   make install
-   fly restart
-   fly status
-   ```
-
-4. 如果状态列出了文件，先保存自己的改动，不要用强制覆盖或删除来“解决”。
-5. 打开 fly 管理页并刷新，确认服务运行、节点仍在。
-6. 如果使用插件，切回 Manual Proxy，刷新目标网页。
-
-升级普通程序不需要运行 `npm install`。只有开发前端的人才需要[开发说明](DEVELOPMENT.md)。
-
-## 10. 卸载，但保留订阅设置
-
-1. 将插件切到 **Direct**，或退出临时启动的 Chrome。以下命令适用于从源码安装的用户。只转入过程序的用户，停用 fly 后移除该程序文件即可。
-2. 在终端执行：
-
-   ```sh
-   fly stop
-   cd ~/Projects/fly
-   make uninstall
-   ```
-
-3. 如果已经停止，`fly stop` 可能提示未运行；可以继续卸载。
-4. `make uninstall` 删除的是当前 Makefile 选定目录中的 fly 程序，**保留 `~/.fly/` 配置和缓存**。如果安装时指定过 DEST，卸载也要使用相同 DEST。
-5. 运行 `command -v fly` 检查是否还有另一个安装副本。你自行移动过程序时，需要按实际位置处理。
-6. 插件可保留在 Direct；如也想移除插件，去 `chrome://extensions/`，找到准确名称后点击「移除」。插件保存的配置可能随移除丢失。
-
-`~/.fly/` 中含订阅地址和凭据，不要上传到 GitHub，也不要把整个目录作为故障附件公开分享。本文不要求删除它。
-
-[返回首页](../README.md) · [插件图文教程](PROXY_SWITCHER.md) · [常见问题](FAQ.md)
+[返回首页](../README.md) · [常见问题](FAQ.md) · [从源码构建](BUILD_FROM_SOURCE.md)

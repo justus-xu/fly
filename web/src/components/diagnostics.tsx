@@ -231,7 +231,8 @@ function VersionCheckAction() {
 function DiagnosticDetails({ info }: { info?: Info }) {
   const fields = [
     ['当前版本', info?.version], ['提交号', info?.commit],
-    ['构建时间', info?.built_at], ['源码目录', info?.source_dir],
+    ['构建时间', info?.built_at],
+    ...(info?.source_dir ? [['源码目录', info.source_dir]] : []),
   ];
   return (
     <aside>
@@ -251,7 +252,13 @@ function DiagnosticDetails({ info }: { info?: Info }) {
             </div>
           ))}
         </dl>
-        {info?.capabilities?.includes('version_check') ? <VersionCheckAction /> : (
+        {info && !info.source_dir ? (
+          <p className="version-action">
+            <a className="font-medium text-primary hover:underline" target="_blank" rel="noreferrer"
+              href="https://github.com/justus-xu/fly/releases/latest">查看最新安装包</a>
+            <span>下载新版，停止 fly 后重新安装。订阅和设置会保留。</span>
+          </p>
+        ) : info?.capabilities?.includes('version_check') ? <VersionCheckAction /> : (
           <p className="version-action">当前服务未提供在线检查。可在终端运行 <code>fly upgrade --check</code>。</p>
         )}
       </section>
