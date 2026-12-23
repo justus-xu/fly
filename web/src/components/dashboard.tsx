@@ -279,9 +279,9 @@ export default function Dashboard() {
               <section className="panel onboarding">
                 <h2>开始使用</h2>
                 <ol>
-                  <li><strong>导入订阅</strong><p>使用自己的订阅链接或文件，验证通过后会显示节点。</p></li>
-                  <li><strong>配置浏览器插件</strong><p>在 Proxy Switcher 中填写本机代理地址并启用。fly 不会自动接管浏览器流量。</p></li>
-                  <li><strong>选择节点</strong><p>点击节点即可切换，在「诊断」中测试常用网站。</p></li>
+                  <li><strong>导入订阅</strong><p>用 Safari 就能添加订阅。链接打不开时，可导入含完整节点的本地文件。</p></li>
+                  <li><strong>选择并测试节点</strong><p>选好节点，在「诊断」里测试网站。此时还不需要浏览器插件。</p></li>
+                  <li><strong>连接浏览器</strong><p>还没装 Chrome，或打不开应用商店？点「快速上手」查看下载和临时启动方法。</p></li>
                 </ol>
               </section>
             ) : nodes}
@@ -306,7 +306,7 @@ export default function Dashboard() {
         <span>fly {info?.version && 'v' + info.version.replace(/^v/, '')}{info?.commit && ' · ' + info.commit}{info?.demo && ' · 演示数据'}</span>
         <span>{info && '管理地址 ' + info.admin_addr}</span>
       </footer>
-      <SetupHelp open={helpOpen} setOpen={setHelpOpen} port={info?.proxy_port || 7888}/>
+      <SetupHelp open={helpOpen} setOpen={setHelpOpen} ready={ready} port={info?.proxy_port || 7888}/>
     </div>
   );
 }

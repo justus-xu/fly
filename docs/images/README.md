@@ -5,10 +5,11 @@
 | 文件 | 来源 / 内容 |
 |---|---|
 | `00-how-it-works.svg` | 手工绘制的使用关系图，不是截图 |
-| `01-first-run.jpg` | 实际 Next 页面 + 空订阅演示 API |
+| `01-first-run.jpg` | 空订阅引导，使用导出页面、演示 API 与 WebKit 排版 |
 | `02-subscription.jpg` | 新版实际添加订阅弹窗（空输入） |
 | `03-dashboard.jpg` | 实际 Next 页面 + 示例节点、流量和日期 |
-| `04-browser-help.jpg` | 实际使用帮助弹窗 |
+| `04-browser-help.jpg` | 配置指南折叠状态，使用导出页面与 WebKit 排版 |
+| `24-chrome-first-run.jpg` | 展开下载与启动命令，演示端口 7888，使用同一配置指南与 WebKit 排版 |
 | `05-node-search.jpg` | 实际搜索日本节点，保持原选择 |
 | `06-rules.jpg` | 实际新增自定义规则编辑状态 |
 | `07-mobile.jpg` | 390px 宽的实际页面布局检查；不是手机插件截图 |
